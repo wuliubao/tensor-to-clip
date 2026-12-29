@@ -1,11 +1,11 @@
-// tools/verify_parity.mjs — 全量校验所有 HTML/JS 语法 + 浏览器端算法与 ref/layer0..8.py 逐位对数
+// tools/verify_parity.mjs — 全量校验全部 15 个 HTML/JS 语法、3D 渲染规范审计 + 14 层 Python↔JS 逐位对数
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1')), '..');
 
-// 1. 语法检查全部 JS 与内联 <script>
+// 1. 语法检查全部 JS 与内联 <script>，同时做 3D 规范静态审计
 const jsFiles = ['ptviz/ptviz.js', 'ptviz/route.js'];
 for (const f of jsFiles) {
   new Function(fs.readFileSync(path.join(ROOT, f), 'utf8'));
@@ -22,14 +22,28 @@ const htmlFiles = [
   'layer6-conv.html',
   'layer7-monitor.html',
   'layer8-ddp.html',
+  'layer9-classify.html',
+  'layer10-segment.html',
+  'layer11-text.html',
+  'layer12-lstm-bert.html',
+  'layer13-bart.html',
 ];
 for (const f of htmlFiles) {
   const html = fs.readFileSync(path.join(ROOT, f), 'utf8');
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   if (!scripts.length) throw new Error(`No inline script in ${f}`);
   scripts.forEach((m, idx) => {
-    new Function(m[1]);
-    console.log(`[SYNTAX OK] ${f} inline script #${idx + 1}`);
+    const code = m[1];
+    new Function(code);
+    // 审计 1: S.spark 禁止传入原始 hex 整数 (必须使用 THREE.Color 如 S.C.*)
+    if (/\.spark\([^)]*color\s*:\s*0x/m.test(code)) {
+      throw new Error(`SPARK COLOR BUG in ${f}: raw hex passed to S.spark()`);
+    }
+    // 审计 2: pomo 禁止挂载到 nnviz 的 S.renderer 上
+    if (/new\s+Pomo\s*\([^)]*S\.renderer/.test(code)) {
+      throw new Error(`POMO MIX BUG in ${f}: Pomo must never share renderer with nnviz stage S`);
+    }
+    console.log(`[SYNTAX & AUDIT OK] ${f} inline script #${idx + 1}`);
   });
 }
 
@@ -153,4 +167,70 @@ assertClose('L8 DP GPU0 bs128', g0dp, py8.bs128_dp.mem_mb[0], 1e-3);
 assertClose('L8 DDP each bs128', ddpEach, py8.bs128_ddp.mem_mb[0], 1e-3);
 console.log('[PARITY OK] Layer 8');
 
-console.log('ALL 10 PAGES & 9 LAYERS PARITY PASSED!');
+// Layer 9
+const py9 = runPy(9);
+const b7 = { d: 1.2 ** 7, w: 1.1 ** 7, r: 1.15 ** 7 };
+assertClose('L9 B7 flops_x', b7.d * b7.w * b7.w * b7.r * b7.r, py9.efficientnet_b0_b7[7].flops_x, 1e-2);
+assertClose('L9 B7 res', Math.round(224 * b7.r), py9.efficientnet_b0_b7[7].res, 0);
+assertClose('L9 th=0.50 recall', 8 / 10, py9.val_th_050.recall, 1e-4);
+assertClose('L9 th=0.35 precision', 10 / 11, py9.val_th_035.precision, 1e-4);
+console.log('[PARITY OK] Layer 9');
+
+// Layer 10
+const py10 = runPy(10);
+const html10 = fs.readFileSync(path.join(ROOT, 'layer10-segment.html'), 'utf8');
+const extractArr = (name) => new Function(`const ${name} = ${html10.match(new RegExp(`const ${name}=(\\[[\\s\\S]*?\\]);`))[1]}; return ${name};`)();
+const gtCat = extractArr('GT_CAT'), predSkip = extractArr('PRED_SKIP'), predNoSkip = extractArr('PRED_NOSKIP');
+const evalSeg = (gt, pr) => {
+  let is = 0, sp = 0, sg = 0, ih = 0, uh = 0, ok = 0;
+  for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) {
+    const g = gt[r][c], p = pr[r][c], ph = p >= 0.5 ? 1 : 0;
+    is += g * p; sp += p; sg += g;
+    if (ph && g) ih++; if (ph || g) uh++; if (ph === g) ok++;
+  }
+  return { softLoss: 1 - (2 * is + 1) / (sp + sg + 1), miou: uh ? ih / uh : 0, acc: ok / 144 };
+};
+const rSkip = evalSeg(gtCat, predSkip), rNoSkip = evalSeg(gtCat, predNoSkip);
+assertClose('L10 skip soft_dice_loss', rSkip.softLoss, py10.unet_with_skip.soft_dice_loss, 1e-4);
+assertClose('L10 noskip miou', rNoSkip.miou, py10.unet_no_skip.miou, 1e-4);
+assertClose('L10 noskip soft_dice_loss', rNoSkip.softLoss, py10.unet_no_skip.soft_dice_loss, 1e-4);
+console.log('[PARITY OK] Layer 10');
+
+// Layer 11
+const py11 = runPy(11);
+assertClose('L11 jike tfidf', (1 / 3) * Math.log(3 / 1), py11.lec21_tfidf[0].jike.tfidf, 1e-4);
+assertClose('L11 rocket tfidf', (1 / 5) * Math.log(5 / 1), py11.rocket_trap['火箭'].tfidf, 1e-4);
+assertClose('L11 embed V10000', 8.33 * Math.log(10000), py11.embed_rule.V10000, 1e-2);
+assertClose('L11 pack wasted_pct', 9 / 30 * 100, py11.pack_stats.wasted_pct, 1e-4);
+console.log('[PARITY OK] Layer 11');
+
+// Layer 12
+const py12 = runPy(12);
+const sm = zs => { const m = Math.max(...zs), ex = zs.map(z => Math.exp(z - m)), s = ex.reduce((a, b) => a + b, 0); return ex.map(v => v / s); };
+const bertPad = (n, maskOn) => {
+  const sc = maskOn ? [1.8, 1.4, 2.2, ...Array(n).fill(-1e9)] : [1.8, 1.4, 2.2, ...Array(n).fill(0.65)];
+  const a = sm(sc), vals = [1.2, 0.9, 1.5, ...Array(n).fill(-0.8)];
+  const cls = a.reduce((s, w, i) => s + w * vals[i], 0);
+  return { padPct: a.slice(3).reduce((s, w) => s + w, 0) * 100, prob: 1 / (1 + Math.exp(-cls)) };
+};
+assertClose('L12 mask on 15 prob', bertPad(15, true).prob, py12.bert_mask_on_15.pos_prob, 1e-6);
+assertClose('L12 mask off 15 padPct', bertPad(15, false).padPct, py12.bert_mask_off_15.pad_attn_pct, 1e-2);
+assertClose('L12 mask off 15 prob', bertPad(15, false).prob, py12.bert_mask_off_15.pos_prob, 1e-6);
+assertClose('L12 BiLSTM terrible neg', 0.8874, py12.bilstm_terrible.probs[0], 1e-4);
+console.log('[PARITY OK] Layer 12');
+
+// Layer 13
+const py13 = runPy(13);
+const refW = 'liana barrientos was charged with fraud after marrying ten men in new york'.split(' ');
+const genW = 'liana barrientos was charged with fraud after marrying ten men in bronx new york'.split(' ');
+const dp = [...Array(genW.length + 1)].map(() => Array(refW.length + 1).fill(0));
+for (let i = 0; i < genW.length; i++) for (let j = 0; j < refW.length; j++) {
+  dp[i + 1][j + 1] = genW[i] === refW[j] ? dp[i][j] + 1 : Math.max(dp[i][j + 1], dp[i + 1][j]);
+}
+const lcs = dp[genW.length][refW.length];
+const rlF1 = 2 * (lcs / genW.length) * (lcs / refW.length) / (lcs / genW.length + lcs / refW.length);
+assertClose('L13 BART ROUGE-L', rlF1, py13.bart_gen_rouge.rougeL_f1, 1e-4);
+assertClose('L13 pad ignore bad loss', (8 * 2.4 + 12 * 0.05) / 20, py13.pad_ignore_audit.loss_without_ignore, 1e-4);
+console.log('[PARITY OK] Layer 13');
+
+console.log('ALL 15 PAGES & 14 LAYERS PARITY PASSED!');

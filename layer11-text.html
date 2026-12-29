@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第11层 让文字进张量（分词、词袋、TF-IDF、Embedding 与 pack_padded）</title>
+<meta name="description" content="对齐第 21、22（上）、23（上）讲及答疑篇：拆解 jieba 分词、词袋失序、NLTK TF-IDF 与“股价像火箭”陷阱、nn.Embedding 语义空间与 8.33 ln N 公式、collate_fn 补齐与 pack_padded_sequence。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第11层：让文字进张量（分词、TF-IDF、Embedding 与 <code>pack_padded</code>）</h1>
+<p>图片天生是像素矩阵，文字却是一串长短不一的符号。这一页把第 21、22（上）、23（上）讲连成一条三维流水线：从 <code>jieba</code> 分词与<strong>词袋失序</strong>出发，亲测 <strong>TF-IDF 罕见词陷阱</strong>、<strong><code>nn.Embedding</code> 语义平行四边形</strong>，最后用 <code>pack_padded_sequence</code> 把浪费 30% 算力的 <code>&lt;pad&gt;</code> 格一键跳过。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="TF-IDF 权重与维度公式曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>有效词 / TF-IDF 权重柱 · <i style="background:var(--acc)"></i>薄荷绿：语义向量 / 关键词高亮 · <i style="background:var(--neg)"></i>琥珀橙：词袋冲突 / &lt;pad&gt; 填充格 · <i style="background:#5FE3FF"></i>线框罩：pack_padded 跳过区域</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>词袋向量 [我,喜欢,你]</span><output id="rBow">[1, 1, 1]（完全相同!）</output></div>
+      <div><span>当前最高 TF-IDF</span><output id="rTf">jike = 0.3662</output></div>
+      <div class="big"><span>推荐词向量维度 n</span><output id="rDim">&gt; 76.72 (V=10,000)</output></div>
+      <div><span>Batch &lt;pad&gt; 浪费率</span><output id="rPad">9/30 格 (30.0%)</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="词袋与 TF-IDF 切换">
+        <span>文本样例</span>
+        <button type="button" data-bow="a" class="on">“我喜欢你”</button>
+        <button type="button" data-bow="b">“你喜欢我”</button>
+        <button type="button" data-tf="lec21" class="on">第21讲 3 句英文</button>
+        <button type="button" data-tf="rocket">思考题：股价像火箭</button>
+      </div>
+      <label class="row"><span>词表 V</span><input type="range" id="sVocab" min="1000" max="50000" step="1000" value="10000"><output id="oVocab">10,000</output></label>
+      <div class="seg" role="group" aria-label="批处理与跳过填充">
+        <span>不定长批</span>
+        <button type="button" id="bPack" class="on">开启 pack_padded (跳过 9 格)</button>
+        <button type="button" id="bPulse" class="pri">跑一遍前向词流</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 21 讲 jieba / NLTK TF-IDF、第 22 讲 Embedding 与第 23 讲 collate_fn + pack_padded_sequence，数值与 ref/layer11.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="NLP 分词、TF-IDF、Embedding 与 pack_padded 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>词袋失序现场：“我喜欢你” vs “你喜欢我”</b>在词袋模型眼里，这两句意思截然相反的话都被压成了 [1, 1, 1]——顺序彻底蒸发，所以必须引入序列模型或位置编码！</span><button type="button" data-try="bowClash">设好这个场景</button></li>
+    <li><span><b>第 21 讲思考题：“股价像火箭一样上涨”为什么把“火箭”当成最核心关键词？</b>5 篇财经报道篇篇都有“股价”“上涨”（df=5 → IDF=0），唯独比喻词“火箭”只出现 1 次（IDF=ln 5=1.6094），TF-IDF 飙到 0.3219 反超真正主题词！</span><button type="button" data-try="rocketTrap">设好这个场景</button></li>
+    <li><span><b>Batch 补齐 30% 都是空壳 &lt;pad&gt;：开启 pack_padded_sequence 一键绕过！</b>三条影评长度 (10, 7, 4) 补成 3×10 矩阵，右下角 9 个 &lt;pad&gt; 占了 30.0% 算力；套上 pack_padded 蓝线框罩，RNN 读完第 4/7 步立刻刹车不碰 &lt;pad&gt;！</span><button type="button" data-try="packDemo">设好这个场景</button></li>
+  </ol>
+  <p class="note">NLTK TF-IDF（ln(N/df)）、“火箭”陷阱、8.33 ln(N) 公式与 (10,7,4) 填充比例均实时计算，与 ref/layer11.py 逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>nn.Embedding(padding_idx=0)</b><span>第12层双向 LSTM 第一层就是查表把 (B, L) 整数 ID 变成 (B, L, 300) 稠密词向量，且 0 号 &lt;pad&gt; 恒为全 0。</span></div>
+    <div><b>WordPiece 子词切分</b><span>第12层 BERT 不再用 jieba 按词切，而是用子词词表拆未登录词，彻底消灭 OOV（词表外词）。</span></div>
+    <div><b>pack_padded → attention_mask</b><span>RNN 用 pack_padded 跳过 &lt;pad&gt;；到了第 12 层 Transformer/BERT，同样的问题演化成暗雷四：attention_mask！</span></div>
+    <div><b>TextRank 与 LDA 主题模型</b><span>第21讲补充的经典无监督武器：TextRank 用共现图投票抽关键词，LDA 从语料挖隐含主题分布。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>把词 ID 当成普通浮点数直接送进线性层</b>词 ID 只是门牌号（“苹果”=5、“香蕉”=6 不代表香蕉比苹果大 1），必须先过 nn.Embedding 查表映射成连续向量！</div>
+    <div><b>以为词表 5 万词就需要 5000 维 Embedding</b>答疑篇给出的经典经验下界是 n &gt; 8.33 ln(N)：V=50,000 时只需 &gt; 90 维（工程常用 128–300 维），远不需要几千维。</div>
+    <div><b>调用 pack_padded_sequence 时忘记 enforce_sorted=False</b>默认它要求 batch 内句子严格按长度从长到短排好序，否则直接报错；PyTorch 1.1+ 传 enforce_sorted=False 就能自动代排。</div>
+    <div><b>觉得 TF-IDF 得分最高的一定是文章主题</b>TF-IDF 惩罚全库高频词，在单一垂直领域（如全是财经新闻）里，真正的核心行业词 IDF 反而接近 0，偶发比喻词却得高分。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer11.py 逐位一致的计算 ---------- */
+const SENTS_21=['i like jike','i want to eat apple','i like lady gaga'];
+const DOCS_ROCKET=[
+  ['股价','像','火箭','一样','上涨'],
+  ['股价','持续','上涨','成交','活跃'],
+  ['今日','股价','小幅','上涨','收红'],
+  ['板块','股价','震荡','上涨','走强'],
+  ['市场','股价','温和','上涨','企稳']
+];
+function calcTfidf(docs,targetIdx,words){
+  const N=docs.length,d=docs[targetIdx];
+  return words.map(w=>{
+    const tf=d.filter(x=>x===w).length/d.length;
+    const df=docs.filter(doc=>doc.includes(w)).length;
+    const idf=Math.log(N/df);
+    return {w,tf,df,idf,tfidf:+(tf*idf).toFixed(4)};
+  });
+}
+const TF_LEC21=calcTfidf(SENTS_21.map(s=>s.split(' ')),0,['i','like','jike']);
+const TF_ROCKET=calcTfidf(DOCS_ROCKET,0,['股价','上涨','火箭']);
+const embedDim=V=>+(8.33*Math.log(V)).toFixed(2);
+const PACK_LENS=[10,7,4];
+
+/* ---------- 状态 ---------- */
+let bowSel='a',tfMode='lec21',vocabV=10000,usePack=true;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['bow','tfidf','emb','pack'],code:['tok0','emb0','pk0'],inset:'dim',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'四座石岛勾勒出文字进入 PyTorch 张量的完整旅程：左一分词与词袋计数，左二 TF-IDF 权重柱，右二三维 nn.Embedding 语义空间，最右是不定长 batch 补 &lt;pad&gt; 与 pack_padded_sequence 跳过区。',
+ f:()=>['\\text{文字} \\xrightarrow{\\text{分词/词表}} \\text{ID }(B,L) \\xrightarrow{\\text{Embedding}} (B,L,d) \\xrightarrow{\\text{pack\\_padded}} \\text{模型}',{say:`词表 V=<b>${vocabV.toLocaleString()}</b> 推荐维度 n &gt; <b>${embedDim(vocabV)}</b> · Batch 填充率 <b>30.0%</b>`}],
+ fw:'打通这 4 步，下一层就能把电影评论直接喂给双向 LSTM 和 BERT 做情感分类！'},
+
+{t:'分词与词袋（BoW）：为什么“我喜欢你” == “你喜欢我”？',on:['bow'],code:['tok0'],own:'bowCtrl',inset:'tf',
+ cam:()=>PTV.fit(S,[B.bow],PTV.dir(.04,.24,1)),
+ d:'中文没有天然空格，第 21 讲先用 jieba.cut("极客时间棒呆啦") 切成 ["极客", "时间", "棒呆", "啦"]。但如果直接数每个词出现几次（词袋 BoW），点切换“我喜欢你”与“你喜欢我”——三根柱子纹丝不动全是 [1, 1, 1]，词序信息彻底丢失！',
+ f:()=>['\\text{BoW}(\\text{“我喜欢你”}) = [1, 1, 1] = \\text{BoW}(\\text{“你喜欢我”})',
+   {say:`当前输入：<b>${bowSel==='a'?'我 → 喜欢 → 你':'你 → 喜欢 → 我'}</b>，词袋计数向量完全碰撞！`}],
+ fw:'除了丢词序，词袋也没法区分常用虚词和关键词——先看古典统计方案 TF-IDF 怎么打分。'},
+
+{t:'TF-IDF 与第 21 讲思考题：“股价像火箭”罕见词陷阱',on:['tfidf'],code:['tf0'],own:'tfCtrl',inset:'tf',
+ cam:()=>PTV.fit(S,[B.tfidf],PTV.dir(.04,.24,1)),
+ d:'第 21 讲用 NLTK 对 ["i like jike", "i want to eat apple", "i like lady gaga"] 算 TF-IDF：三句都有的 "i" 权重直接归 0，独有的 "jike" 拿 0.3662！但切到思考题「股价像火箭」：5 篇财经稿全含“股价”“上涨”（权重=0），偶发比喻词“火箭”竟飙到 0.3219！',
+ f:()=>{const arr=tfMode==='lec21'?TF_LEC21:TF_ROCKET;return [
+   '\\text{TF-IDF}(w,d) = \\frac{\\text{count}(w,d)}{|d|} \\cdot \\ln\\frac{N}{\\text{df}(w)}',
+   {say:arr.map(x=>`<b>${x.w}</b>=${x.tfidf.toFixed(4)}`).join(' · ')}
+ ]},
+ fw:'统计词频还是抓不住词义远近（“苹果”和“梨”在词袋里互相垂直）；深度学习靠下一站的 Embedding 破局！'},
+
+{t:'nn.Embedding 语义空间与答疑篇 8.33 ln(N) 经验公式',on:['emb'],code:['emb0'],own:'dimCtrl',inset:'dim',
+ cam:()=>PTV.fit(S,[B.emb],PTV.dir(.12,.26,1)),
+ d:'nn.Embedding(vocab_size, dim, padding_idx=0) 是一张可反向传播更新的查表矩阵：意思相近的词被拉到一块，甚至涌现出经典平行四边形 V(国王) − V(皇后) ≈ V(男人) − V(女人)！拉动词表滑块，实时验证答疑篇经验下界 n > 8.33 ln(V)。',
+ f:()=>[
+   'V(\\text{国王}) - V(\\text{皇后}) \\approx V(\\text{男人}) - V(\\text{女人})',
+   `n > 8.33\\ln(${vocabV.toLocaleString()}) = ${live(embedDim(vocabV).toFixed(2))}`,
+   {say:'设 <b>padding_idx=0</b> 后，0 号 &lt;pad&gt; 词向量永远锁死全 0 且不参与梯度更新'}
+ ],
+ fw:'有了词向量后，把几条长短不一的评论打包进同一个 GPU batch，立刻会遇到最后一道工程坎。'},
+
+{t:'不定长批处理：collate_fn 补 &lt;pad&gt; 与 pack_padded_sequence',on:['pack'],code:['pk0','pk1'],own:'pkCtrl',inset:'pad',
+ cam:()=>PTV.fit(S,[B.pack],PTV.dir(-.03,.24,1)),
+ d:'第 23 讲处理 IMDB 影评时，三条样本长度分别为 10、7、4，collate_fn 只能按最长的 10 对齐补 9 个 &lt;pad&gt;（浪费 30.0% 格）。开启 pack_padded_sequence(enforce_sorted=False) 后，蓝线框罩住这 9 个 &lt;pad&gt;，RNN 算完每条真实结尾立刻停步，既省算力又不让 &lt;pad&gt; 污染隐状态！',
+ f:()=>[
+   '\\text{Batch }(3, 10) = 21\\text{ 有效词} + \\textcolor{#F97316}{9\\text{ 个 }\\langle\\text{pad}\\rangle}\\ (30.0\\%)',
+   {say:usePack?'<b>pack_padded 已开启：</b>前向词流自动绕开 9 个线框 &lt;pad&gt; 格！':'<b style="color:#FDA4AF">未开启 pack_padded：</b>RNN 傻算完 9 个无意义 &lt;pad&gt;，末尾隐状态被冲淡！'}
+ ],
+ fw:'文本张量流水线全部就绪！下一层直接拿它进场：双向 LSTM vs 多语言 BERT 情感分类实战。'}
+];
+
+const EXPS={
+bowClash:{t:'词袋失序：“我喜欢你”与“你喜欢我”撞成同一向量',no:1,step:1,on:['bow'],code:['tok0'],own:'bowCtrl',inset:'tf',
+ cam:()=>PTV.fit(S,[B.bow],PTV.dir(.04,.24,1)),
+ d:'反复切换“我喜欢你”和“你喜欢我”：词袋计数的 3 根柱子永远是 [1, 1, 1]，任何只看词袋的分类器根本分不出谁喜欢谁！',
+ f:()=>[{say:'<b>结论：</b>理解自然语言必须保留词序——LSTM 靠按步递归，BERT 靠 Position Embedding。'}],
+ fw:'第 12 层双向 LSTM 和 BERT 分别用两种完全不同的机制解决词序问题。'},
+
+rocketTrap:{t:'第 21 讲思考题：“股价像火箭”反超行业核心词',no:2,step:2,on:['tfidf'],code:['tf0'],own:'tfCtrl',inset:'tf',
+ cam:()=>PTV.fit(S,[B.tfidf],PTV.dir(.04,.24,1)),
+ d:'已切换到 5 篇财经报道：每篇都提“股价”“上涨”（df=5 → IDF=ln(5/5)=0），结果只有 1 篇用的比喻词“火箭”TF-IDF 高达 0.3219 一柱擎天！',
+ f:()=>[{say:'<b>股价</b>=0.0000 · <b>上涨</b>=0.0000 · <b style="color:#F97316">火箭=0.3219</b>（误判核心词！）'}],
+ fw:'工程上常把领域语料混入通用背景语料算 IDF，或直接换预训练语义向量避坑。'},
+
+packDemo:{t:'pack_padded_sequence 跳过 30% &lt;pad&gt; 空壳格',no:3,step:4,on:['pack'],code:['pk0','pk1'],own:'pkCtrl',inset:'pad',
+ cam:()=>PTV.fit(S,[B.pack],PTV.dir(-.03,.24,1)),
+ d:'看右边 3×10 的批张量墙：第 2 行末尾 3 格、第 3 行末尾 6 格全是橙色 &lt;pad&gt;。切换 pack_padded 开关，对比“跳过 9 个线框格”与“全量空转浪费 30% 算力”。',
+ f:()=>[{say:usePack?'<b>已跳过 9/30 格 (30.0%)：</b>仅对 21 个有效 token 执行 LSTM 步进':'<b style="color:#FDA4AF">未跳过：</b>所有 30 格全算，短句隐状态被 6 步连续 &lt;pad&gt; 稀释！'}],
+ fw:'到了第 12 层 BERT，同样的 &lt;pad&gt; 污染问题变成必须传 attention_mask（暗雷四上）！'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('tok0','tokens = list(jieba.cut("极客时间棒呆啦"))  # ["极客","时间","棒呆","啦"]');
+  if(tfMode==='lec21'){
+    add('tf0','corpus = TextCollection(["i like jike", "i want to eat apple", "i like lady gaga"])');
+    add('tf0','corpus.tf_idf("jike", "i like jike")','# → 0.3662 (而 "i" = 0.0000)',1);
+  }else{
+    add('tf0','# 5 篇财经报道均含“股价/上涨”，仅 1 篇用“火箭”','# 股价=0.0000, 火箭=0.3219 (陷阱!)',1);
+  }
+  add('emb0',`emb = nn.Embedding(${vocabV}, ${Math.ceil(embedDim(vocabV))}, padding_idx=0)`,`# 8.33 * ln(${vocabV}) = ${embedDim(vocabV)}`,1);
+  add('pk0','batch = pad_sequence(seqs, batch_first=True, padding_value=0)','# (3, 10)，含 9 个 <pad> (30.0%)',1);
+  add('pk1',usePack?'packed = pack_padded_sequence(emb(batch), lengths, batch_first=True, enforce_sorted=False)':'out, hidden = lstm(emb(batch))  # 未 pack，会傻算 9 个 <pad>!',usePack?'# 只算 21 有效词，完美避开 <pad>':'# 短句被 <pad> 污染！',1);
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:750});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左一：词袋 BoW 岛（3 根等高柱 [1,1,1]）
+  MV.island(S,{group:'bow',x:-5.6,y:-.75,z:0,w:2.4,d:2.1});
+  E.bowBars=['我','喜欢','你'].map((w,i)=>{
+    const pl=MV.pillar(S,{group:'bow',at:[-6.3+i*.7,-.75,0],size:.46,scale:1.5,maxH:1.7,kind:'sign',value:1});
+    S.label(w,[-6.3+i*.7,-1.15,.65],{group:'bow',cls:'sm'});
+    return pl;
+  });
+  E.bowTitle=S.label('',[-5.6,1.65,0],{group:'bow',cls:'err'});
+
+  // 2) 左二：TF-IDF 权重岛（3 根动态高度柱）
+  MV.island(S,{group:'tfidf',x:-2.3,y:-.75,z:0,w:2.6,d:2.1});
+  E.tfBars=[0,1,2].map(i=>MV.pillar(S,{group:'tfidf',at:[-3.05+i*.75,-.75,0],size:.48,scale:.42,maxH:1.95,kind:'sign',value:.2}));
+  E.tfLbs=[0,1,2].map(i=>S.label('',[-3.05+i*.75,-1.15,.65],{group:'tfidf',cls:'sm'}));
+  E.tfValLbs=[0,1,2].map(i=>S.label('',[-3.05+i*.75,1.2,0],{group:'tfidf',cls:'num'}));
+  E.tfTitle=S.label('',[-2.3,1.85,0],{group:'tfidf',cls:'ac'});
+
+  // 3) 右二：3D nn.Embedding 语义空间（国王-皇后 ≈ 男人-女人 平行四边形）
+  MV.island(S,{group:'emb',x:1.3,y:-.75,z:0,w:3.2,d:2.4});
+  const pts={
+    king:V3(.45,1.45,-.35),queen:V3(2.15,1.45,-.35),
+    man:V3(.45,.15,.45),woman:V3(2.15,.15,.45),
+    pad:V3(1.3,-.55,.8)
+  };
+  const mkNode=(p,col,txt,cls='ac')=>{
+    const sp=new THREE.Mesh(new THREE.SphereGeometry(.16,18,14),new THREE.MeshLambertMaterial({color:col}));
+    sp.position.copy(p);S.add('emb',sp);
+    S.label(txt,[p.x,p.y+.32,p.z],{group:'emb',cls});
+  };
+  mkNode(pts.king,0x38BDF8,'国王');mkNode(pts.queen,0x00F2A9,'皇后');
+  mkNode(pts.man,0x38BDF8,'男人');mkNode(pts.woman,0x00F2A9,'女人');
+  mkNode(pts.pad,0x64748B,'&lt;pad&gt;=(0,0,0)','sm');
+  PTV.tube(S,'emb',[pts.queen,pts.king],0x00F2A9,.85,.026);
+  PTV.tube(S,'emb',[pts.woman,pts.man],0x00F2A9,.85,.026);
+  PTV.tube(S,'emb',[pts.man,pts.king],0x38BDF8,.45,.018);
+  PTV.tube(S,'emb',[pts.woman,pts.queen],0x38BDF8,.45,.018);
+  E.embTitle=S.label('',[1.3,2.15,0],{group:'emb',cls:'ok'});
+
+  // 4) 最右：3×10 不定长 Batch 墙 + 9 个 <pad> 的 wireframe 跳过壳
+  MV.island(S,{group:'pack',x:5.8,y:-.75,z:0,w:4.4,d:2.2});
+  E.packGrid=new THREE.InstancedMesh(new THREE.BoxGeometry(.33,.42,.26),new THREE.MeshLambertMaterial({color:0xffffff}),30);
+  E.packGrid.frustumCulled=false;
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  for(let r=0;r<3;r++)for(let c=0;c<10;c++){
+    M.makeTranslation(4.05+c*.39,1.1-r*.58,0);
+    E.packGrid.setMatrixAt(r*10+c,M);E.packGrid.setColorAt(r*10+c,tc.set(0x38BDF8));
+  }
+  E.packGrid.instanceMatrix.needsUpdate=true;E.packGrid.instanceColor.needsUpdate=true;
+  S.add('pack',E.packGrid);
+  // 2 块蓝线框罩住第 2 行末尾 3 格和第 3 行末尾 6 格
+  E.padCage1=PTV.viewCage(S,{group:'pack',x:7.17,y:.52,z:.02,w:1.22,h:.5,d:.44,mode:'frag',wireColor:'#5FE3FF'});
+  E.padCage2=PTV.viewCage(S,{group:'pack',x:6.58,y:-.06,z:.02,w:2.4,h:.5,d:.44,mode:'frag',wireColor:'#5FE3FF'});
+  [E.padCage1,E.padCage2].forEach(c=>{c.mesh.userData.nvManual=true;c.edges.userData.nvManual=true});
+  S.label('句1 (L=10)',[3.52,1.1,0],{group:'pack',cls:'sm',minPPU:24});
+  S.label('句2 (L=7)',[3.52,.52,0],{group:'pack',cls:'sm',minPPU:24});
+  S.label('句3 (L=4)',[3.52,-.06,0],{group:'pack',cls:'sm',minPPU:24});
+  E.packTitle=S.label('',[5.8,1.88,0],{group:'pack',cls:'ok'});
+
+  B.bow=PTV.b3(-7.0,-4.2,-1.3,2.1,-1.1,1.1);
+  B.tfidf=PTV.b3(-3.8,-.8,-1.3,2.2,-1.1,1.1);
+  B.emb=PTV.b3(-.4,3.0,-1.3,2.5,-1.2,1.2);
+  B.pack=PTV.b3(3.3,8.1,-1.3,2.2,-1.2,1.2);
+  B.all=PTV.b3(-7.0,8.1,-1.3,2.5,-1.2,1.2);
+  S.box('all',{x:.6,y:.5,w:15.4,h:4.2});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  for(let r=0;r<3;r++){
+    const endCol=usePack?PACK_LENS[r]-1:9;
+    const y=1.1-r*.58;
+    S.spark(V3(4.05,y,.22),V3(4.05+endCol*.39,y,.22),{delay:r*.18,color:usePack?S.C.acc:S.C.neg,dur:.75});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  // BoW 柱始终 [1,1,1]
+  E.bowBars.forEach(p=>p.set(bowSel==='a'?1:-1));
+  E.bowTitle.el.innerHTML=`<b>${bowSel==='a'?'“我喜欢你”':'“你喜欢我”'}</b> → BoW=[1,1,1]`;
+
+  // TF-IDF 3 柱
+  const arr=tfMode==='lec21'?TF_LEC21:TF_ROCKET;
+  arr.forEach((it,i)=>{
+    const isTrap=tfMode==='rocket'&&it.w==='火箭';
+    E.tfBars[i].set(isTrap?-Math.max(.02,it.tfidf):Math.max(.015,it.tfidf));
+    E.tfLbs[i].el.textContent=it.w;
+    E.tfValLbs[i].el.textContent=it.tfidf.toFixed(4);
+    E.tfValLbs[i].p.y=-.55+(Math.max(.02,it.tfidf)/.42)*1.95+.3;
+  });
+  E.tfTitle.el.innerHTML=tfMode==='lec21'?'第21讲 NLTK TF-IDF ("i like jike")':'<b style="color:#F97316">陷阱：“火箭”=0.3219 反超“股价”=0!</b>';
+
+  // Embedding 标题
+  E.embTitle.el.innerHTML=`<b>nn.Embedding</b> · V=${vocabV.toLocaleString()} → n &gt; ${embedDim(vocabV)}`;
+
+  // 3×10 pack_padded 墙
+  const tc=new THREE.Color();
+  for(let r=0;r<3;r++)for(let c=0;c<10;c++){
+    const isPad=c>=PACK_LENS[r];
+    if(!isPad)tc.setHex(0x38BDF8);
+    else tc.setHex(usePack?0x1E293B:0xF97316);
+    E.packGrid.setColorAt(r*10+c,tc);
+  }
+  E.packGrid.instanceColor.needsUpdate=true;
+  [E.padCage1,E.padCage2].forEach(c=>{c.mesh.visible=usePack;c.edges.visible=usePack});
+  E.packTitle.el.innerHTML=usePack?'<b>pack_padded 开启</b> · 跳过 9 个 &lt;pad&gt; (省 30%)':'<b style="color:#FDA4AF">未 pack</b> · 9 个 &lt;pad&gt; 白白空转污染状态';
+  E.packTitle.el.className='lb '+(usePack?'ok':'err');
+}
+
+function ui(){
+  const arr=tfMode==='lec21'?TF_LEC21:TF_ROCKET;
+  const top=arr.reduce((a,b)=>b.tfidf>a.tfidf?b:a);
+  $('#rBow').textContent=`[1, 1, 1] (${bowSel==='a'?'我喜欢你':'你喜欢我'})`;
+  $('#rTf').textContent=`${top.w} = ${top.tfidf.toFixed(4)}`;
+  $('#rDim').textContent=`> ${embedDim(vocabV)} (V=${vocabV.toLocaleString()})`;
+  $('#rPad').textContent=usePack?'已跳过 9/30 (省 30.0%)':'浪费 9/30 格 (30.0%)';
+  $('#sVocab').value=vocabV;$('#oVocab').textContent=vocabV.toLocaleString();
+  $$('[data-bow]').forEach(b=>b.classList.toggle('on',b.dataset.bow===bowSel));
+  $$('[data-tf]').forEach(b=>b.classList.toggle('on',b.dataset.tf===tfMode));
+  $('#bPack').classList.toggle('on',usePack);
+  $('#bPack').textContent=usePack?'已开启 pack_padded (点关闭)':'开启 pack_padded (跳过 9 格)';
+  $('#status').innerHTML=tfMode==='rocket'
+    ?'<b>TF-IDF 罕见词陷阱：</b>5 篇财经报道全含“股价”“上涨”（df=5 → IDF=0），比喻词“火箭”反成最高分 0.3219！'
+    :`<b>第 21 讲 NLTK 实测：</b>"i like jike" 中停用词 "i"=0.0000，"like"=0.1352，专有词 "jike"=0.3662。`;
+}
+
+function inset(k,svg,txt){
+  if(k==='tf'){
+    const arr=tfMode==='lec21'?TF_LEC21:TF_ROCKET;
+    txt.innerHTML=tfMode==='lec21'?'第21讲 TF-IDF ("i like jike")':'思考题陷阱：财经语料 TF-IDF';
+    PTV.chart(svg,{x:[0,3],y:[0,.42],l:34,xt:arr.map((x,i)=>[i+.5,x.w]),yt:[0,.2,.4],grid:1,
+      bars:arr.map((x,i)=>({x0:i+.2,x1:i+.8,y:Math.max(.008,x.tfidf),c:(tfMode==='rocket'&&x.w==='火箭')?'#F97316':'#00F2A9'}))});
+  }else if(k==='pad'){
+    txt.innerHTML='Batch (3×10) 有效词 vs &lt;pad&gt; 占比';
+    PTV.chart(svg,{x:[0,2],y:[0,30],l:30,xt:[[.5,'有效词 21'],[1.5,'<pad> 9 (30%)']],yt:[0,15,30],grid:1,
+      bars:[{x0:.2,x1:.8,y:21,c:'#38BDF8'},{x0:1.2,x1:1.8,y:9,c:usePack?'#00F2A9':'#F97316'}]});
+  }else{
+    const pts=[];for(let v=1000;v<=50000;v+=2000)pts.push([v/1000,embedDim(v)]);
+    txt.innerHTML=`答疑篇公式 n &gt; 8.33 ln(V)（当前 <b style="color:#00F2A9">${embedDim(vocabV)}</b>）`;
+    PTV.chart(svg,{x:[0,52],y:[45,100],l:30,xt:[[1,'1k'],[10,'10k'],[30,'30k'],[50,'50k']],yt:[50,75,100],grid:1,
+      lines:[{p:pts,c:'#38BDF8',w:1.8}],dots:[{x:vocabV/1000,y:embedDim(vocabV),c:'#00F2A9',r:4}]});
+  }
+}
+
+const OWN={
+  bowCtrl:()=>`<div class="seg"><span>换句序</span><button type="button" data-bow="a" class="${bowSel==='a'?'on':''}">我喜欢你</button><button type="button" data-bow="b" class="${bowSel==='b'?'on':''}">你喜欢我</button></div>`,
+  tfCtrl:()=>`<div class="seg"><span>语料</span><button type="button" data-tf="lec21" class="${tfMode==='lec21'?'on':''}">第21讲英文</button><button type="button" data-tf="rocket" class="${tfMode==='rocket'?'on':''}">股价像火箭</button></div>`,
+  dimCtrl:()=>`<div class="btns">${[1000,10000,50000].map(v=>`<button type="button" data-v="${v}" class="${vocabV===v?'pri':''}">V=${v/1000}k (${embedDim(v)})</button>`).join('')}</div>`,
+  pkCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="pk">${usePack?'关掉 pack_padded (看污染)':'开启 pack_padded (跳过 9 格)'}</button></div>`
+};
+
+const L11=PTV.lesson({
+  n:11,steps:STEPS,exps:EXPS,
+  groups:['bow','tfidf','emb','pack'],base:['bow','tfidf','emb','pack'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[1,2],hi:['Storage','loader','model(x)'],note:{0:'词表 ID 只是整数索引，经 Embedding 查表才成浮点张量',1:'collate_fn 补 <pad> 对齐批次',2:'pack_padded_sequence 让模型绕开 <pad>'}}),
+  enter(s,{exp}){
+    if(exp==='bowClash'){bowSel='b'}
+    else if(exp==='rocketTrap'){tfMode='rocket'}
+    else if(exp==='packDemo'){usePack=true}
+    else if(L11.is(2)){tfMode='lec21'}
+  },
+  after(){pulse()}
+});
+
+$('#sVocab').addEventListener('input',e=>{vocabV=+e.target.value;L11.refresh(true)});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.bow){bowSel=t.dataset.bow;L11.refresh(true)}
+  else if(t.dataset.tf){tfMode=t.dataset.tf;L11.refresh(true)}
+  else if(t.dataset.v){vocabV=+t.dataset.v;L11.refresh(true)}
+  else if(t.id==='bPack'||t.dataset.do==='pk'){usePack=!usePack;L11.refresh(true);pulse()}
+  else if(t.id==='bPulse'){pulse()}
+});
+L11.start();
+}
+</script>
+</body>
+</html>

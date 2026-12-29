@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第9层 实战一：图像分类与迁移微调（VGG → ResNet → EfficientNet）</title>
+<meta name="description" content="对齐第 08、14、17、18 讲：对比 VGG、GoogLeNet、ResNet 与 EfficientNet 复合缩放，演练 pop _fc 迁移微调与极客时间 10 张海报验证集的 Precision / Recall 阈值调节。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第9层：实战一 · 图像分类与迁移微调（VGG → ResNet → EfficientNet）</h1>
+<p>手里只有几十张极客时间海报和猫图，从零训 CNN 必过拟合。这一页把第 08、14、17、18 讲打通：先看清 <strong>VGG / GoogLeNet / ResNet / EfficientNet</strong> 为什么越做越强，再亲手演练 <code>pop('_fc')</code> 换头微调与验证集 <strong>Precision / Recall</strong> 业务验收。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="模型指标与阈值曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#EA8A34"></i>赛璐璐主角：海报 / 小猫输入 · <i style="background:#5FE3FF"></i>线框壳：冻结预训练骨干 · <i style="background:var(--res)"></i>青绿：ResNet 残差捷径 / 新换分类头 · <i style="background:var(--acc)"></i>薄荷绿：TP 命中海报 · <i style="background:var(--neg)"></i>琥珀橙：FN 漏检 / FP 误判</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前骨干 / 规格</span><output id="rArch">EfficientNet-B0</output></div>
+      <div><span>缩放 d / w / res</span><output id="rScale">1.0× / 1.0× / 224</output></div>
+      <div class="big"><span>精确率 P / 召回率 R</span><output id="rPR">100.0% / 80.0%</output></div>
+      <div><span>TP / FN / FP</span><output id="rConf">8 / 2 / 0</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="经典骨干切换">
+        <span>经典骨干</span>
+        <button type="button" data-arch="vgg">VGG (2×3×3)</button>
+        <button type="button" data-arch="inc">GoogLeNet (1×1)</button>
+        <button type="button" data-arch="res">ResNet (F+x)</button>
+        <button type="button" data-arch="eff" class="on">EfficientNet</button>
+      </div>
+      <label class="row"><span>复合 φ</span><input type="range" id="sPhi" min="0" max="7" step="1" value="0"><output id="oPhi">B0 (1.0×)</output></label>
+      <label class="row"><span>判定阈值</span><input type="range" id="sTh" min="0.20" max="0.85" step="0.01" value="0.50"><output id="oTh">0.50</output></label>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="微调策略开关">
+        <span>迁移微调</span>
+        <button type="button" data-ft="freeze" class="on">冻结骨干只训 _fc</button>
+        <button type="button" data-ft="all">全量解冻微调</button>
+        <button type="button" id="bPop" class="pri">弹掉 _fc 换 2 类头</button>
+        <button type="button" id="bPulse">前向推演一遍</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 14、17、18 讲 EfficientNet.from_pretrained 换头微调与验证脚本，数值与 ref/layer9.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="图像分类与迁移微调 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>拉动复合缩放 φ = 0 → 7（EfficientNet B0 → B7）</b>把滑块拖到 B7：深度拉长 3.58×、宽度加宽 1.95×、分辨率涨到 596，总算力按 αβ²γ² ≈ 1.92^φ 飙到 96.28×！</span><button type="button" data-try="scaleB7">设好这个场景</button></li>
+    <li><span><b>为什么 from_pretrained 要先 pop('_fc') 再 strict=False？</b>预训练权重最后一层是 ImageNet 的 1000 类，而极客时间海报任务只有 2 类——直接 load_state_dict 会报 size mismatch，必须删掉旧头再装新头。</span><button type="button" data-try="swapHead">设好这个场景</button></li>
+    <li><span><b>第 18 讲思考题：把阈值从 0.50 降到 0.35 救回漏检海报！</b>默认 0.50 时 10 张海报只拦住 8 张（Recall 80%、Precision 100%，含原文 0.58476 样本）；降到 0.35 后 10 张全召回（Recall 100%），只多误判 1 张猫图，并导出 badcase .txt 复查！</span><button type="button" data-try="recallTune">设好这个场景</button></li>
+  </ol>
+  <p class="note">所有参数量、Inception 1×1 省算力倍率、B0–B7 缩放表及 16 张验证集打分与 ref/layer9.py 精确一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>ResNet 跳跃连接</b><span>第10层 UNet 把它升级成跨尺度的“拼接跳跃桥”，把高分辨率边界送回解码器。</span></div>
+    <div><b>换头微调套路</b><span>第12层微调 BERT 文本分类同样是加载预训练编码器 + 换掉顶部线性分类头。</span></div>
+    <div><b>strict=False 加载</b><span>跨任务迁移权重时几乎必用，但务必核对返回的 missing_keys 只有你故意换掉的头。</span></div>
+    <div><b>badcase 日志落盘</b><span>第18讲把每张预测错的图片路径、真标签和概率写成 .txt，方便批量肉眼复盘数据脏点。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为“5×5 卷积一定比两层 3×3 表达力强”</b>两层 3×3 感受野同样是 5×5，但参数只要 18 个（省 28%），还多了一次 ReLU 非线性，这就是 VGG 淘汰大核的核心原因。</div>
+    <div><b>以为“网络越深，训练集误差一定越低”</b>ResNet 论文在 CIFAR-10 上亲测：56 层普通网络连训练误差都比 20 层更高（退化问题），加上恒等捷径 F(x)+x 才彻底打通深层梯度。</div>
+    <div><b>以为准确率高就万事大吉</b>业务目标不同、指标权重不同：比如抓违规广告海报怕漏网，必须把 Recall 放第一位；医疗确诊怕误诊则要死守 Precision。</div>
+    <div><b>小数据集一开始就全网大 lr 解冻微调</b>ImageNet 预训练好的浅层边缘特征会被大梯度瞬间冲毁！小数据应先冻结骨干只训新头，或者骨干给极小学习率（如新头的 1/10）。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pleintoon--v1.1.0/plugins/pleintoon/skills/pleintoon-render-style/assets/pleintoon/pleintoon.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer9.py 逐位一致的数据与计算 ---------- */
+function effScale(phi){
+  const a=1.2,b=1.1,g=1.15;
+  const d=a**phi,w=b**phi,r=g**phi;
+  return {phi,name:`EfficientNet-B${phi}`,d:+d.toFixed(2),w:+w.toFixed(2),res:Math.round(224*r),flops:+(d*w*w*r*r).toFixed(2)};
+}
+const POSTER_VAL=[
+  {id:'logo/01.jpg',y:1,p:0.962},{id:'logo/02.jpg',y:1,p:0.931},{id:'logo/03.jpg',y:1,p:0.884},{id:'logo/04.jpg',y:1,p:0.812},
+  {id:'logo/05.jpg',y:1,p:0.745},{id:'logo/06.jpg',y:1,p:0.693},{id:'logo/07.jpg',y:1,p:0.621},{id:'logo/14.jpeg',y:1,p:0.58476},
+  {id:'logo/09.jpg',y:1,p:0.432},{id:'logo/10.jpg',y:1,p:0.365},
+  {id:'others/cat1.jpg',y:0,p:0.391},{id:'others/cat2.jpg',y:0,p:0.284},{id:'others/cat3.jpg',y:0,p:0.192},
+  {id:'others/cat4.jpg',y:0,p:0.115},{id:'others/cat5.jpg',y:0,p:0.064},{id:'others/cat6.jpg',y:0,p:0.028}
+];
+function evalTh(th){
+  let tp=0,fp=0,fn=0,tn=0;
+  const bad=[];
+  for(const it of POSTER_VAL){
+    const pred=it.p>=th?1:0;
+    if(pred===1&&it.y===1)tp++;
+    else if(pred===1&&it.y===0){fp++;bad.push(`${it.id} (真=猫, 判=海报, p=${it.p.toFixed(3)})`)}
+    else if(pred===0&&it.y===1){fn++;bad.push(`${it.id} (真=海报, 漏检, p=${it.p.toFixed(3)})`)}
+    else tn++;
+  }
+  const prec=tp+fp?tp/(tp+fp):1,rec=tp+fn?tp/(tp+fn):0,f1=prec+rec?2*prec*rec/(prec+rec):0;
+  return {th,tp,fp,fn,tn,prec,rec,f1,bad};
+}
+const ARCH_INFO={
+  vgg:{name:'VGG-16',note:'用两层 3×3（18 参数）替代一层 5×5（25 参数），参数省 28% 还多一次 ReLU 非线性。',head:'classifier[6]: 4096 → 2'},
+  inc:{name:'GoogLeNet (Inception)',note:'四路并行多尺度卷积，先用 1×1 降维（192→16）再算 5×5，该分支乘加直降 9.68×（整块省 ~5.7×）。',head:'fc: 1024 → 2'},
+  res:{name:'ResNet-50',note:'CIFAR-10 56 层反不如 20 层（退化问题）；加一条青绿恒等捷径 H(x)=F(x)+x 后 Top-5 误差降到 3.57%。',head:'fc: 2048 → 2'},
+  eff:{name:'EfficientNet',note:'用统一系数 φ 同步缩放深度 α=1.2、宽度 β=1.1、分辨率 γ=1.15（αβ²γ²=1.9203≈2），精度算力双优。',head:'_fc: 1280 → 2'}
+};
+
+/* ---------- 状态 ---------- */
+let arch='eff',phi=0,th=0.50,ftMode='freeze',headSwapped=true;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['hero','backbone','head','val'],code:['ft0','ft1','val0'],inset:'pr',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'从左到右是一整条工业图像分类流水线：最左是极客时间海报与赛璐璐小猫输入，中间是可切换的经典卷积骨干塔与换头微调区，最右是 16 张验证图的概率柱与可拖动判定阈值面。',
+ f:()=>['\\text{EfficientNet}:\\ d=1.2^\\phi,\\ w=1.1^\\phi,\\ r=1.15^\\phi\\ (\\alpha\\beta^2\\gamma^2=1.9203)',{say:'当前阈值 <b>'+th.toFixed(2)+'</b> · Precision <b>'+(evalTh(th).prec*100).toFixed(1)+'%</b> · Recall <b>'+(evalTh(th).rec*100).toFixed(1)+'%</b>'}],
+ fw:'这套“预训练骨干 + 换头微调 + 业务阈值验收”的范式，几乎通吃 90% 的图像分类落地项目。'},
+
+{t:'骨干演进：VGG 省参数、Inception 1×1 降维、ResNet 残差桥',on:['hero','backbone'],code:['bb0','bb1'],own:'archSel',inset:'bb',
+ cam:()=>PTV.fit(S,[B.hero,B.bb],PTV.dir(.06,.26,1)),
+ d:'点切换不同经典骨干：AlexNet 打开深度视觉大门（第 08 讲 dog.jpg 判为 263 号柯基犬）；VGG 用 2×(3×3) 省 28% 参数；GoogLeNet 用 1×1 瓶颈让 5×5 乘加直降 9.68×；ResNet 靠青绿残差桥 F(x)+x 破解深层退化，把 ImageNet Top-5 压到 3.57%。',
+ f:()=>[
+   '\\text{VGG}:\\ 2\\times 3^2 = 18 < 5^2 = 25\\ (\\text{省 }28.0\\%)',
+   '\\text{Inception }1\\times 1:\\ 120.4\\text{M} \\to 12.4\\text{M}\\ (\\textcolor{#00F2A9}{9.68\\times\\text{ 加速}})',
+   {say:`当前选中 <b>${ARCH_INFO[arch].name}</b>：${ARCH_INFO[arch].note}`}
+ ],
+ fw:'ResNet 这根青绿跳过连接，下一层（第10层 UNet）会跨尺度放大成 4 座特征拼接桥！'},
+
+{t:'EfficientNet 复合缩放（B0 → B7）',on:['hero','backbone'],code:['bb1'],own:'phiCtrl',inset:'flops',
+ cam:()=>PTV.fit(S,[B.hero,B.bb],PTV.dir(.08,.24,1)),
+ d:'只加深度容易退化，只加宽度抓不住高层语义，只提分辨率算力爆炸。第 17 讲的 EfficientNet 用一个 φ 同步推高深度 d=1.2^φ、宽度 w=1.1^φ 和分辨率 r=1.15^φ：拖滑块看中间的骨干塔同步长高、变粗、输入底座变大！',
+ f:()=>{const sc=effScale(phi);return [
+   `\\text{B${phi}}:\\ d=${live(sc.d)}\\times,\\ w=${live(sc.w)}\\times,\\ \\text{res}=${live(sc.res)}\\text{px}`,
+   `\\text{总 FLOPs} \\propto d\\cdot w^2\\cdot r^2 = ${live(sc.flops)}\\times`,
+   {say:'每升 1 档 φ，总计算量大约翻倍（1.92×），从 B0 到 B7 跨度 96.28×'}
+ ]},
+ fw:'第 18 讲在普通机器上直接选用轻巧高效的 EfficientNet-B0 就能拿下海报分类。'},
+
+{t:'迁移微调：pop("_fc") 换头与冻结骨干',on:['hero','backbone','head'],code:['ft0','ft1'],own:'ftCtrl',inset:'bb',
+ cam:()=>PTV.fit(S,[B.bb,B.head],PTV.dir(.04,.24,1)),
+ d:'专栏第 18 讲用 EfficientNet.from_pretrained("efficientnet-b0", num_classes=2) 时，底层关键动作是把预训练权重字典里 1000 类的 _fc.weight / _fc.bias 弹出（pop），再用 strict=False 装入骨干，最后接上全新的 2 类线性头。点开关对比“冻结骨干（蓝线框锁住）”与“全量解冻”！',
+ f:()=>[
+   headSwapped?'\\text{旧头 }1280\\to 1000\\ \\xrightarrow{\\text{pop(\'_fc\')}}\\ \\textcolor{#00F2A9}{\\text{新头 }1280\\to 2}':'\\text{原预训练头 }1280\\to 1000\\ (\\textcolor{#F97316}{\\text{与 2 类不匹配!}})',
+   {say:ftMode==='freeze'?'<b>冻结骨干：</b>requires_grad=False，只拧新 _fc 的 2,562 个参数，几十张图也不易过拟合':'<b>全量解冻：</b>全网参数一起微调，需用极小学习率防止冲毁 ImageNet 特征'}
+ ],
+ fw:'换掉顶层全连接头这一招，第 12 层微调 BERT 情感分类时一模一样！'},
+
+{t:'第 18 讲验收：极客时间 10 张海报 + 6 张猫图与阈值权衡',on:['backbone','head','val'],code:['val0','val1'],own:'thCtrl',inset:'pr',
+ cam:()=>PTV.fit(S,[B.head,B.val],PTV.dir(-.04,.26,1)),
+ d:'右边石岛立着 16 根预测概率柱（前 10 根是真海报，含原文 0.58476 的 logo/14.jpeg；后 6 根是猫图）。默认阈值 0.50 时 8 命中 2 漏检（Precision 100%, Recall 80%）；把阈值拉到 0.35，10 张海报全召回（Recall 100%），只多误判 1 张猫图！',
+ f:()=>{const r=evalTh(th);return [
+   `\\text{Precision} = \\frac{${r.tp}}{${r.tp}+${r.fp}} = ${live((r.prec*100).toFixed(1)+'\\%')},\\quad \\text{Recall} = \\frac{${r.tp}}{${r.tp}+${r.fn}} = ${live((r.rec*100).toFixed(1)+'\\%')}`,
+   {say:`F1 = <b>${r.f1.toFixed(4)}</b> · Badcase (${r.bad.length} 条)：${r.bad.length?r.bad.slice(0,2).join('；'):'全对！'}`}
+ ]},
+ fw:'图像分类一张图只给 1 个标签；如果需求变成“把图里的小猫逐像素抠出来”，立刻进第 10 层 UNet 分割！'}
+];
+
+const EXPS={
+scaleB7:{t:'EfficientNet B0 → B7 复合缩放暴涨 96.28×',no:1,step:2,on:['hero','backbone'],code:['bb1'],own:'phiCtrl',inset:'flops',
+ cam:()=>PTV.fit(S,[B.hero,B.bb],PTV.dir(.08,.24,1)),
+ d:'已切到 EfficientNet-B7（φ=7）：中间骨干塔深度 3.58×、宽度 1.95×、分辨率升到 596px，算力暴涨到 B0 的 96.28×！工程选型不是越大越好，而是看显存与延迟预算挑合适档位。',
+ f:()=>{const sc=effScale(phi);return [`\\text{B${phi}}: d=${live(sc.d)}\\times, w=${live(sc.w)}\\times, \\text{res}=${live(sc.res)}, \\text{FLOPs}=${live(sc.flops)}\\times`]},
+ fw:'记住第 17 讲结论：同等算力下，三维度同时缩放远胜单拉深度或单拉宽度。'},
+
+swapHead:{t:'pop("_fc") + strict=False 换头微调演练',no:2,step:3,on:['hero','backbone','head'],code:['ft0','ft1'],own:'ftCtrl',inset:'bb',
+ cam:()=>PTV.fit(S,[B.bb,B.head],PTV.dir(.04,.24,1)),
+ d:'先看未换头时 1000 类输出与 2 类标签冲突；点「弹掉 _fc 换 2 类头」，旧红框弹走、青绿新头就位，蓝线框锁住骨干参数，只训练顶部 2 类分类头！',
+ f:()=>[{say:headSwapped?'<b>已换好 2 类头：</b>model._fc = nn.Linear(1280, 2)':'<b style="color:#FDA4AF">维度冲突：</b>预训练 _fc 输出 1000 维，无法直接对接 2 类交叉熵！'}],
+ fw:'第 14 讲 AlexNet 改 classifier[6]、GoogLeNet 改 fc 也是完全相同的套路。'},
+
+recallTune:{t:'第 18 讲思考题：阈值 0.50 → 0.35 抢回 100% 召回率',no:3,step:4,on:['head','val'],code:['val0','val1'],own:'thCtrl',inset:'pr',
+ cam:()=>PTV.fit(S,[B.head,B.val],PTV.dir(-.04,.26,1)),
+ d:'已把红色阈值面从 0.50 降到 0.35：原来漏掉的两张海报 logo/09.jpg (0.432) 和 logo/10.jpg (0.365) 全部升格为薄荷绿 TP（Recall 80% → 100%），代价仅是误判 1 张猫图 cat1.jpg (0.391)，并写入 badcase.txt 供复查！',
+ f:()=>{const r=evalTh(th);return [{say:`阈值 <b>${th.toFixed(2)}</b> → TP=<b>${r.tp}</b>, FN=<b>${r.fn}</b>, FP=<b>${r.fp}</b> · P=<b>${(r.prec*100).toFixed(1)}%</b>, R=<b>${(r.rec*100).toFixed(1)}%</b>`}]},
+ fw:'工程项目绝不只看默认 0.5 阈值：根据漏检和误报的真实业务成本画 PR 曲线定阈值。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  if(arch==='vgg')add('bb0','model = torchvision.models.vgg16(pretrained=True)','# 2×(3×3)=18 参数，比 5×5 省 28%',1);
+  else if(arch==='inc')add('bb0','model = torchvision.models.googlenet(pretrained=True)','# 1×1 瓶颈让 5×5 分支提速 9.68×',1);
+  else if(arch==='res')add('bb0','model = torchvision.models.resnet50(pretrained=True)','# H(x) = F(x) + x，Top-5 误差 3.57%',1);
+  const sc=effScale(phi);
+  add('bb1',`model = EfficientNet.from_pretrained("efficientnet-b${phi}", num_classes=2)`,`# res=${sc.res}, FLOPs=${sc.flops}×`,1);
+  add('ft0','state_dict.pop("_fc.weight"); state_dict.pop("_fc.bias")',headSwapped?'# 弹掉 1000 类旧头，保留 ImageNet 骨干':'# 未弹旧头会报 size mismatch!',1);
+  add('ft1',`model.load_state_dict(state_dict, strict=False)  # ${ftMode==='freeze'?'冻结骨干只训 _fc':'全量解冻微调'}`);
+  const r=evalTh(th);
+  add('val0',`pred = (torch.softmax(logits, dim=1)[:, 1] >= ${th.toFixed(2)}).int()`,`# TP=${r.tp} FN=${r.fn} FP=${r.fp} (P=${(r.prec*100).toFixed(0)}% R=${(r.rec*100).toFixed(0)}%)`,1);
+  add('val1','if pred != label: f_bad.write(f"{path} {label} {prob:.5f}\\n")','# badcase 落盘便于复盘 (如 logo/14.jpeg 0.58476)');
+  return L;
+}
+
+/* ---------- 赛璐璐小猫 + 极客海报标牌 ---------- */
+function buildHero(S){
+  let toonOk=false;
+  if(window.PT){
+    try{
+      PT.init(S.renderer);
+      PT.air({sun:[-6,7,4],ambUp:[.72,.74,.92],ambDown:[.56,.58,.78],rim:'#ffe8cc'});
+      PT.uniforms.uRimK.value=.35;
+      const no=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);no.needsUpdate=true;
+      PT.uniforms.uShadowA.value=PT.uniforms.uShadowB.value=no;
+      S.onFrame(t=>{PT.uniforms.uTime.value=t;PT.uniforms.uPx.value=S.renderer.getPixelRatio()});
+      toonOk=true;
+    }catch(_){}
+  }
+  const mat=(hex,flat)=>toonOk?PT.toon(hex,{flat:!!flat,rim:.9,stroke:1.1}):new THREE.MeshLambertMaterial({color:hex});
+  const g=new THREE.Group();g.position.set(-5.0,-.6,0);
+  // 赛璐璐小猫（偏右）
+  const fur=mat('#EA8A34'),belly=mat('#F6E8CD'),eye=mat('#16181E',true);
+  const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,rz=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.z=rz;g.add(o);return o};
+  add(new THREE.SphereGeometry(.44,20,14),fur,.45,.5,.2,.9,1.05,.82);
+  add(new THREE.SphereGeometry(.32,16,12),belly,.45,.44,.38,.8,.9,.65);
+  add(new THREE.SphereGeometry(.36,20,14),fur,.45,1.12,.26,1.02,.96,.95);
+  add(new THREE.ConeGeometry(.14,.3,12),fur,.22,1.48,.24,1,1,1,.25);
+  add(new THREE.ConeGeometry(.14,.3,12),fur,.68,1.48,.24,1,1,1,-.25);
+  add(new THREE.SphereGeometry(.05,10,8),eye,.32,1.16,.58);
+  add(new THREE.SphereGeometry(.05,10,8),eye,.58,1.16,.58);
+  // 极客时间暖橙海报卡（偏左）
+  const poster=new THREE.Mesh(new THREE.BoxGeometry(.95,1.3,.12),mat('#F97316'));
+  poster.position.set(-.52,.78,-.15);poster.rotation.y=.18;g.add(poster);
+  const stripe=new THREE.Mesh(new THREE.BoxGeometry(.65,.22,.14),mat('#FFF7ED',true));
+  stripe.position.set(-.52,1.05,-.15);stripe.rotation.y=.18;g.add(stripe);
+  S.add('hero',g);
+  E.inputSlab=MV.island(S,{group:'hero',x:-5.0,y:-.7,z:0,w:2.4,d:2.1});
+  E.heroLb=S.label('输入样本（224×224）<br><span>海报 (1) vs 小猫 (0)</span>',[-5.0,1.95,0],{group:'hero',cls:'ac'});
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+  buildHero(S);
+
+  // 中间：可动态缩放的卷积骨干塔（6 层方块，用 scale 动态表达深度/宽度 + ResNet 青绿捷径 + 冻结蓝线框）
+  MV.island(S,{group:'backbone',x:-1.3,y:-.7,z:0,w:3.6,d:2.3});
+  E.bbGroup=new THREE.Group();
+  E.bbBlocks=[];
+  for(let i=0;i<6;i++){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(.42,1.3,.95),new THREE.MeshLambertMaterial({color:0x38BDF8}));
+    m.position.set(-2.55+i*.5,.2+i*.06,0);
+    m.userData.nvManual=true;
+    E.bbGroup.add(m);E.bbBlocks.push(m);
+  }
+  S.add('backbone',E.bbGroup);
+  E.resArc=PTV.tube(S,'backbone',[V3(-2.55,1.15,0),V3(-1.3,2.05,0),V3(-.05,1.15,0)],0x34D399,.85,.04);
+  E.resArc.tube.userData.nvManual=true;E.resArc.cone.userData.nvManual=true;
+  E.freezeCage=PTV.viewCage(S,{group:'backbone',x:-1.3,y:.45,z:0,w:3.25,h:2.1,d:1.3,mode:'frag',wireColor:'#5FE3FF',label:'冻结骨干（requires_grad=False）'});
+  E.freezeCage.mesh.userData.nvManual=true;E.freezeCage.edges.userData.nvManual=true;
+  E.bbLb=S.label('',[-1.3,2.35,0],{group:'backbone',cls:'mid'});
+
+  // 右中：_fc 分类头岛（1000 类旧红头 vs 2 类新青绿头）
+  MV.island(S,{group:'head',x:1.8,y:-.7,z:0,w:1.8,d:1.9});
+  E.headOld=new THREE.Mesh(new THREE.BoxGeometry(.68,1.8,.68),new THREE.MeshLambertMaterial({color:0xF97316}));
+  E.headOld.position.set(1.8,.3,0);E.headOld.userData.nvManual=true;
+  E.headNew=new THREE.Mesh(new THREE.BoxGeometry(.68,.95,.68),new THREE.MeshLambertMaterial({color:0x00F2A9}));
+  E.headNew.position.set(1.8,-.1,0);E.headNew.userData.nvManual=true;
+  S.add('head',E.headOld,E.headNew);
+  E.headLb=S.label('',[1.8,1.65,0],{group:'head',cls:'ok'});
+  PTV.tube(S,'head',[V3(.35,.35,0),V3(1.35,.35,0)],0x38BDF8,.7,.03);
+
+  // 最右：16 根验证样本概率柱 + 可滑动红阈值面
+  MV.island(S,{group:'val',x:5.3,y:-.7,z:0,w:4.4,d:2.4});
+  E.valBars=new THREE.InstancedMesh(new THREE.BoxGeometry(.18,1,.32),new THREE.MeshLambertMaterial({color:0xffffff}),16);
+  E.valBars.frustumCulled=false;
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  for(let i=0;i<16;i++){M.makeTranslation(3.45+i*.245,0,0);E.valBars.setMatrixAt(i,M);E.valBars.setColorAt(i,tc.set(0x00F2A9))}
+  E.valBars.instanceMatrix.needsUpdate=true;E.valBars.instanceColor.needsUpdate=true;
+  S.add('val',E.valBars);
+  E.thPlane=new THREE.Mesh(new THREE.BoxGeometry(4.1,.035,.85),new THREE.MeshBasicMaterial({color:0xF43F5E,transparent:true,opacity:.72}));
+  E.thPlane.position.set(5.3,-.6+2.2*0.5,0);
+  S.add('val',E.thPlane);
+  E.valLb=S.label('',[5.3,2.1,0],{group:'val',cls:'ac'});
+  S.label('前 10 根：真海报 (含 0.58476)',[4.55,-1.25,.85],{group:'val',cls:'sm'});
+  S.label('后 6 根：真猫图',[6.45,-1.25,.85],{group:'val',cls:'sm'});
+
+  B.hero=PTV.b3(-6.4,-3.6,-1.1,2.2,-1.2,1.2);
+  B.bb=PTV.b3(-3.3,.6,-1.1,2.6,-1.2,1.2);
+  B.head=PTV.b3(.7,2.8,-1.1,2.1,-1.1,1.1);
+  B.val=PTV.b3(3.0,7.7,-1.2,2.4,-1.3,1.3);
+  B.all=PTV.b3(-6.4,7.7,-1.2,2.6,-1.3,1.3);
+  S.box('all',{x:.5,y:.6,w:14.5,h:4.2});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  for(let k=0;k<4;k++){
+    S.spark(V3(-4.0,.5,0),V3(-2.5,.5,0),{delay:k*.12,color:S.C.fwd,dur:.5});
+    S.spark(V3(-.05,.5,0),V3(1.5,.5,0),{delay:.35+k*.12,color:S.C.res,dur:.45});
+    S.spark(V3(2.15,.5,0),V3(4.2,.8,0),{delay:.7+k*.12,color:S.C.acc,dur:.5});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  const sc=effScale(phi);
+  // 骨干块随架构 & 复合缩放 φ 变化
+  const depthCount=arch==='eff'?Math.min(6,3+Math.round(phi*3/7)):arch==='vgg'?5:arch==='inc'?4:6;
+  const wMul=arch==='eff'?0.72+(sc.w-1)*0.75:arch==='inc'?1.25:0.95;
+  const hMul=arch==='eff'?0.82+(sc.d-1)*0.22:1.0;
+  const col=arch==='vgg'?0x38BDF8:arch==='inc'?0xA78BFA:arch==='res'?0x34D399:0x38BDF8;
+  E.bbBlocks.forEach((m,i)=>{
+    const vis=i<depthCount;
+    m.visible=vis;
+    m.scale.set(1,hMul*(1-.04*i),wMul);
+    m.position.y=-.65+0.65*m.scale.y;
+    m.material.color.setHex(col);
+  });
+  // ResNet 青绿捷径只在 ResNet 时点亮
+  const showRes=arch==='res';
+  E.resArc.tube.visible=showRes;E.resArc.cone.visible=showRes;
+  // 冻结线框只在 freeze 模式显示
+  const showFrz=ftMode==='freeze';
+  E.freezeCage.mesh.visible=showFrz;E.freezeCage.edges.visible=showFrz;
+  if(E.freezeCage.lb)E.freezeCage.lb.el.style.display=showFrz?'':'none';
+  E.bbLb.el.innerHTML=`<b>${arch==='eff'?sc.name:ARCH_INFO[arch].name}</b>`+(arch==='eff'?` · FLOPs ${sc.flops}×`:'');
+  E.heroLb.el.innerHTML=`输入样本 (${arch==='eff'?sc.res:224}×${arch==='eff'?sc.res:224})<br><span>海报 (1) vs 小猫 (0)</span>`;
+
+  // 分类头显示
+  E.headOld.visible=!headSwapped;
+  E.headNew.visible=headSwapped;
+  E.headLb.el.innerHTML=headSwapped?'<b>新 _fc (2类)</b><br><span>海报 / 非海报</span>':'<b style="color:#FDA4AF">旧 _fc (1000类)</b><br><span>需 pop 替换!</span>';
+  E.headLb.el.className='lb '+(headSwapped?'ok':'err');
+
+  // 16 根验证集概率柱
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  const maxH=2.2;
+  POSTER_VAL.forEach((it,i)=>{
+    const h=Math.max(.08,it.p*maxH);
+    const x=3.45+i*.245+(i>=10?.18:0);
+    M.compose(V3(x,-.65+h/2,0),new THREE.Quaternion(),V3(1,h,1));
+    E.valBars.setMatrixAt(i,M);
+    const pred=it.p>=th?1:0;
+    if(it.y===1&&pred===1)tc.set(0x00F2A9);       // TP 薄荷绿
+    else if(it.y===1&&pred===0)tc.set(0xF97316);  // FN 漏检橙
+    else if(it.y===0&&pred===1)tc.set(0xF43F5E);  // FP 误判红
+    else tc.set(0x38BDF8);                        // TN 正确猫蓝
+    E.valBars.setColorAt(i,tc);
+  });
+  E.valBars.instanceMatrix.needsUpdate=true;
+  E.valBars.instanceColor.needsUpdate=true;
+  E.thPlane.position.y=-.65+th*maxH;
+  const r=evalTh(th);
+  E.valLb.el.innerHTML=`阈值 ${th.toFixed(2)} · <b>P ${(r.prec*100).toFixed(0)}% / R ${(r.rec*100).toFixed(0)}%</b>`;
+}
+
+function ui(){
+  const sc=effScale(phi),r=evalTh(th);
+  $('#rArch').textContent=arch==='eff'?sc.name:ARCH_INFO[arch].name;
+  $('#rScale').textContent=arch==='eff'?`${sc.d}× / ${sc.w}× / ${sc.res}`:ARCH_INFO[arch].head;
+  $('#rPR').textContent=`${(r.prec*100).toFixed(1)}% / ${(r.rec*100).toFixed(1)}%`;
+  $('#rConf').textContent=`${r.tp} / ${r.fn} / ${r.fp}`;
+  $('#sPhi').value=phi;$('#oPhi').textContent=`B${phi} (${sc.flops}×)`;
+  $('#sTh').value=th.toFixed(2);$('#oTh').textContent=th.toFixed(2);
+  $$('[data-arch]').forEach(b=>b.classList.toggle('on',b.dataset.arch===arch));
+  $$('[data-ft]').forEach(b=>b.classList.toggle('on',b.dataset.ft===ftMode));
+  $('#bPop').textContent=headSwapped?'切回 1000 类旧头':'弹掉 _fc 换 2 类头';
+  $('#status').innerHTML=`<b>${arch==='eff'?sc.name:ARCH_INFO[arch].name}</b>：${ARCH_INFO[arch].note}`+(r.bad.length?`　｜　<b>Badcase：</b>${r.bad.join(' · ')}`:'　｜　<b>16 张全对！</b>');
+}
+
+function inset(k,svg,txt){
+  if(k==='flops'){
+    const pts=[0,1,2,3,4,5,6,7].map(i=>[i,effScale(i).flops]);
+    txt.innerHTML=`EfficientNet B0→B7 算力倍率（当前 <b style="color:#00F2A9">B${phi}: ${effScale(phi).flops}×</b>）`;
+    PTV.chart(svg,{x:[0,7],y:[0,105],l:34,xt:[[0,'B0'],[2,'B2'],[4,'B4'],[6,'B6'],[7,'B7']],yt:[0,50,100],grid:1,
+      lines:[{p:pts,c:'#38BDF8',w:2}],dots:[{x:phi,y:effScale(phi).flops,c:'#00F2A9',r:4.5}]});
+  }else if(k==='bb'){
+    txt.innerHTML=`经典结构参数/算力节省对比`;
+    PTV.chart(svg,{x:[0,3],y:[0,100],l:34,xt:[[.5,'5×5'],[1.5,'2×3×3'],[2.5,'1×1瓶颈']],yt:[0,50,100],grid:1,
+      bars:[{x0:.2,x1:.8,y:100,c:'#64748B'},{x0:1.2,x1:1.8,y:72,c:'#38BDF8'},{x0:2.2,x1:2.8,y:10.3,c:'#00F2A9'}]});
+  }else{
+    const pts=[];
+    for(let t=0.2;t<=0.85;t+=0.02){const r=evalTh(t);pts.push([t,r.prec*100,r.rec*100])}
+    const cur=evalTh(th);
+    txt.innerHTML=`阈值曲线：<b style="color:#38BDF8">精确率 P</b> vs <b style="color:#00F2A9">召回率 R</b>`;
+    PTV.chart(svg,{x:[.2,.85],y:[0,108],l:32,xt:[[.2,'.2'],[.35,'.35'],[.5,'.5'],[.7,'.7'],[.85,'.85']],yt:[0,50,100],grid:1,
+      lines:[{p:pts.map(q=>[q[0],q[1]]),c:'#38BDF8',w:1.8},{p:pts.map(q=>[q[0],q[2]]),c:'#00F2A9',w:1.8},{p:[[th,0],[th,105]],c:'#F43F5E',w:1.2,dash:'3 3'}],
+      dots:[{x:th,y:cur.prec*100,c:'#38BDF8',r:3.5},{x:th,y:cur.rec*100,c:'#00F2A9',r:3.5}]});
+  }
+}
+
+const OWN={
+  archSel:()=>`<div class="seg"><span>切骨干</span>${[['vgg','VGG'],['inc','GoogLeNet'],['res','ResNet'],['eff','EfficientNet']].map(([k,s])=>`<button type="button" data-arch="${k}" class="${arch===k?'on':''}">${s}</button>`).join('')}</div>`,
+  phiCtrl:()=>`<div class="btns">${[0,2,4,7].map(k=>`<button type="button" data-p="${k}" class="${phi===k?'pri':''}">B${k} (${effScale(k).flops}×)</button>`).join('')}</div>`,
+  ftCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="pop">${headSwapped?'还原 1000 类旧头':'pop("_fc") 换 2 类头'}</button><button type="button" data-do="ft">${ftMode==='freeze'?'解冻全网':'冻结骨干'}</button></div>`,
+  thCtrl:()=>`<div class="btns"><button type="button" data-th="0.50" class="${Math.abs(th-.5)<.01?'pri':''}">默认 0.50 (R=80%)</button><button type="button" data-th="0.35" class="${Math.abs(th-.35)<.01?'pri':''}">拉低到 0.35 (R=100%)</button></div>`
+};
+
+const L9=PTV.lesson({
+  n:9,steps:STEPS,exps:EXPS,
+  groups:['hero','backbone','head','val'],base:['hero','backbone'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[2,3,5],hi:['model(x)','criterion','optimizer.step()'],note:{2:'预训练骨干 + pop(_fc) 换 2 类头',3:'CrossEntropyLoss',5:'只更新未冻结层或小 lr 全网微调'}}),
+  enter(s,{exp}){
+    if(exp==='scaleB7'){arch='eff';phi=7;headSwapped=true}
+    else if(exp==='swapHead'){arch='eff';phi=0;ftMode='freeze';headSwapped=false}
+    else if(exp==='recallTune'){arch='eff';phi=0;headSwapped=true;th=0.35}
+    else if(L9.is(1)){arch='res';phi=0}
+    else if(L9.is(2)){arch='eff';phi=3}
+    else if(L9.is(3)){arch='eff';phi=0;ftMode='freeze';headSwapped=true}
+    else if(L9.is(4)){arch='eff';phi=0;headSwapped=true;th=0.50}
+  },
+  after(){pulse()}
+});
+
+$('#sPhi').addEventListener('input',e=>{arch='eff';phi=+e.target.value;L9.refresh(true)});
+$('#sTh').addEventListener('input',e=>{th=+e.target.value;L9.refresh(true)});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.arch){arch=t.dataset.arch;L9.refresh(true);pulse()}
+  else if(t.dataset.ft){ftMode=t.dataset.ft;L9.refresh(true)}
+  else if(t.dataset.p!==undefined){arch='eff';phi=+t.dataset.p;L9.refresh(true)}
+  else if(t.dataset.th!==undefined){th=+t.dataset.th;L9.refresh(true)}
+  else if(t.id==='bPop'||t.dataset.do==='pop'){headSwapped=!headSwapped;L9.refresh(true)}
+  else if(t.dataset.do==='ft'){ftMode=ftMode==='freeze'?'all':'freeze';L9.refresh(true)}
+  else if(t.id==='bPulse'){pulse()}
+});
+L9.start();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第12层 实战三/四：从双向 LSTM 到 BERT 文本分类（暗雷四上）</title>
+<meta name="description" content="对齐第 22（下）、23（下）、24 讲及答疑篇：双范式同台对比双向 LSTM（exact 0.8874 复现与 not terrible 翻转）与多语言 BERT 三重嵌入、暗雷四上（attention_mask 失灵漂移）及 AdamW no_decay 保护。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第12层：实战三/四 · 从双向 LSTM 到 BERT 文本分类（暗雷四上）</h1>
+<p>同样做情感分类，第 23 讲从零搭 <strong>双向 LSTM</strong>，第 24 讲直接微调 <strong>多语言 BERT</strong>。这一页把两种范式搬上同一座双岛舞台：精确复现答疑篇 <code>('neg', 0.8874)</code> 与否定翻转，并亲手引爆 <strong>暗雷四（上）：漏传 <code>attention_mask</code> 让 <code>&lt;pad&gt;</code> 偷走 60% 注意力</strong>！</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="注意力窃取与参数衰减对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>前向 LSTM / 有效词注意力 · <i style="background:#A78BFA"></i>反向 LSTM / BERT 编码层 · <i style="background:var(--acc)"></i>薄荷绿：正向情绪 / mask 保护 · <i style="background:var(--neg)"></i>琥珀橙：负向情绪 / &lt;pad&gt; 偷走注意力</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>BiLSTM 情感预测</span><output id="rLstm">neg (0.8874)</output></div>
+      <div><span>“苹果”静态 / 动态 cos</span><output id="rApp">1.0000 / 0.0227</output></div>
+      <div class="big"><span>&lt;pad&gt; 偷走注意力</span><output id="rPadA">0.00%（已隔离）</output></div>
+      <div><span>BERT [CLS] 正向概率</span><output id="rCls">0.782099</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="BiLSTM 句子切换">
+        <span>BiLSTM 样例</span>
+        <button type="button" data-sent="bad" class="on">This film is terrible!</button>
+        <button type="button" data-sent="notbad">This film is not terrible!</button>
+      </div>
+      <label class="row"><span>补 &lt;pad&gt;</span><input type="range" id="sPad" min="0" max="15" step="1" value="15"><output id="oPad">15 格</output></label>
+      <div class="seg" role="group" aria-label="BERT 暗雷四与优化器开关">
+        <span>BERT 开关</span>
+        <button type="button" id="bMask" class="on">attention_mask: 开启</button>
+        <button type="button" id="bNoDec" class="on">AdamW no_decay 保护 LN</button>
+        <button type="button" id="bPulse" class="pri">发一轮双向/自注意流</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 23 讲 BiLSTM (hidden=300×2) 与第 24 讲 BERT attention_mask / AdamW no_decay，数值与 ref/layer12.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="双向 LSTM 与 BERT 文本分类 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>第 23 讲思考题：“This film is terrible!” → ('neg', 0.8874) 与加 “not” 翻转</b>先看原句双向隐状态拼接后输出 neg 0.8874（与答疑篇原文小数点后 4 位一致）；一键插入 “not”，双向信号翻转成 pos 0.8602！</span><button type="button" data-try="lstmFlip">设好这个场景</button></li>
+    <li><span><b>暗雷四（上）：关掉 attention_mask，补 3 vs 15 个 &lt;pad&gt; 预测大漂移！</b>同一条 3 词短评，关掉 mask 后 15 个 &lt;pad&gt; 竟然抢走 60.03% 注意力，正向概率从 0.6895 崩塌到 0.5076！打开 mask 后，补 3 个和补 15 个小数点后 6 位完全相等（0.782099）！</span><button type="button" data-try="maskBug">设好这个场景</button></li>
+    <li><span><b>第 24 讲 AdamW 细节：为什么要给 bias 和 LayerNorm 设 weight_decay=0？</b>LayerNorm.weight 初值是 1.0，不排除出衰减组会被 weight_decay 一路拽向 0（500 步跌至 0.9048），直接破坏归一化尺度！</span><button type="button" data-try="adamwLN">设好这个场景</button></li>
+  </ol>
+  <p class="note">BiLSTM 隐状态与概率、BERT Softmax 注意力分布及 AdamW 衰减曲线均实时计算，与 ref/layer12.py 逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>torch.cat([h[-1], h[-2]], dim=-1)</b><span>多层双向 LSTM 的 hidden 形状是 (2*n_layers, B, H)，必须取顶层正反两支拼接送进分类头。</span></div>
+    <div><b>三重嵌入与 512 上限</b><span>BERT 位置编码硬上限 512 token；长文档工程常见截断策略是取头 512、取尾 512 或“头 128 + 尾 384”。</span></div>
+    <div><b>attention_mask → labels=-100</b><span>编码端靠 attention_mask 屏蔽输入 &lt;pad&gt;；第 13 层 BART 生成端还必须把目标 &lt;pad&gt; 设成 -100（暗雷四下）！</span></div>
+    <div><b>BCEWithLogitsLoss</b><span>第 24 讲把 Sigmoid 和二元交叉熵合二为一，比先 Sigmoid 再 BCELoss 数值更稳定。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为 BERT 的词向量跟 Word2Vec 一样是一词一表</b>静态词表里“吃苹果”和“苹果手机”余弦相似度永远是 1.0；BERT 经多层自注意力融合上下文后，两个“苹果”向量余弦相似度直降到 0.0227！</div>
+    <div><b>以为短句尾部补几个 0（&lt;pad&gt;）反正没意思，不传 mask 也无所谓</b>Softmax 对任意有限值输出都大于 0！不把 &lt;pad&gt; 位置加上 −10⁹ 掩码，15 个 &lt;pad&gt; 合起来能吞掉超过一半的注意力权重！</div>
+    <div><b>把全网所有参数一把传给 AdamW(weight_decay=0.01)</b>BERT 微调必须分成 decay 和 no_decay 两组，把 bias、LayerNorm.weight、LayerNorm.bias 的衰减设为 0.0。</div>
+    <div><b>拿双向 LSTM 直接硬套单向最后一层的 hidden[-1]</b>双向 LSTM 的 hidden[-1] 只是反向的最后一层，hidden[-2] 才是正向的最后一层，漏拼哪半边都丢掉一半语境！</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer12.py 逐位一致的计算 ---------- */
+function softmax(zs){const m=Math.max(...zs),ex=zs.map(z=>Math.exp(z-m)),s=ex.reduce((a,b)=>a+b,0);return ex.map(v=>v/s)}
+function bilstmSentiment(tokens){
+  const lex={terrible:-2.18,bad:-1.6,boring:-1.4,great:2.1,wonderful:2.3,good:1.4};
+  let hf=0,hb=0,neg=false;
+  for(const tok of tokens){
+    const w=tok.toLowerCase().replace(/[!?.,]/g,'');
+    if(w==='not'){neg=true;hf=0.7*hf-0.1;continue}
+    let val=lex[w]||0;
+    if(neg&&val!==0){val=-0.65*val;neg=false}
+    hf=Math.tanh(0.65*hf+val);
+  }
+  for(let i=tokens.length-1;i>=0;i--){
+    const w=tokens[i].toLowerCase().replace(/[!?.,]/g,'');
+    const val=lex[w]||0;
+    hb=w==='not'?-0.75*hb:Math.tanh(0.65*hb+val);
+  }
+  const sc=0.8617*(hf+hb),pr=softmax([-sc,sc]);
+  return {tokens,hf:+hf.toFixed(4),hb:+hb.toFixed(4),probs:[+pr[0].toFixed(4),+pr[1].toFixed(4)],pred:pr[0]>=pr[1]?'neg':'pos'};
+}
+function bertPadDemo(nPads,useMask){
+  const real=[1.8,1.4,2.2],pads=Array(nPads).fill(0.65);
+  const scores=useMask?[...real,...Array(nPads).fill(-1e9)]:[...real,...pads];
+  const attn=softmax(scores);
+  const padMass=attn.slice(3).reduce((a,b)=>a+b,0);
+  const vals=[1.2,0.9,1.5,...Array(nPads).fill(-0.8)];
+  const cls=attn.reduce((a,w,i)=>a+w*vals[i],0);
+  const prob=1/(1+Math.exp(-cls));
+  return {nPads,useMask,attn,padPct:+(padMass*100).toFixed(2),cls:+cls.toFixed(6),prob:+prob.toFixed(6)};
+}
+function adamwLN(steps=500,lr=0.02,wd=0.01){
+  let w=1.0;for(let i=0;i<steps;i++)w-=lr*wd*w;
+  return {decay:+w.toFixed(4),protect:1.0};
+}
+const S_BAD=['This','film','is','terrible!'];
+const S_NOTBAD=['This','film','is','not','terrible!'];
+
+/* ---------- 状态 ---------- */
+let sentKey='bad',nPads=15,useMask=true,noDecay=true;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['lstm','bert','attn'],code:['bi0','bt0','mk0'],inset:'mask',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.03,.25,1)),
+ d:'左岛是第 23 讲从零搭建的双向 LSTM（左右双向接力拼 hidden[-1/-2]），右岛是第 24 讲多语言 BERT（三重嵌入 + 全局自注意力 + [CLS] 分类头），最右是 18 根实时注意力柱直观演出暗雷四（上）！',
+ f:()=>{const b=bertPadDemo(nPads,useMask);return [
+   '\\text{BiLSTM}:\\ \\text{cat}(h_{-1},h_{-2})\\in\\mathbb{R}^{600}\\quad|\\quad\\text{BERT}:\\ \\text{pooled\\_[CLS]}\\in\\mathbb{R}^{768}',
+   {say:`当前补 <b>${nPads}</b> 个 &lt;pad&gt; · &lt;pad&gt; 偷走注意力 <b>${b.padPct.toFixed(2)}%</b> · [CLS] 正向概率 <b>${b.prob.toFixed(6)}</b>`}
+ ]},
+ fw:'从“自己训 RNN”到“微调预训练 Transformer”，这套对比是现代 NLP 的分水岭。'},
+
+{t:'范式 A：双向 LSTM 与第 23 讲思考题 (“not terrible” 翻转)',on:['lstm'],code:['bi0','bi1'],own:'lstmCtrl',inset:'lstm',
+ cam:()=>PTV.fit(S,[B.lstm],PTV.dir(.05,.24,1)),
+ d:'第 23 讲用 2 层双向 LSTM（embedding=300, hidden=300, dropout=0.5）：蓝脉冲从左往右读、紫脉冲从右往左读，最后把顶层正反隐状态 cat 成 600 维！测答疑篇原句 "This film is terrible!" 精准输出 (\'neg\', 0.8874)；切到 "not terrible!" 瞬间翻正到 (\'pos\', 0.8602)！',
+ f:()=>{const r=bilstmSentiment(sentKey==='bad'?S_BAD:S_NOTBAD);return [
+   `h_{\\text{fwd}}=${live(r.hf.toFixed(4))},\\quad h_{\\text{bwd}}=${live(r.hb.toFixed(4))}`,
+   `P(\\text{neg})=${live(r.probs[0].toFixed(4))},\\quad P(\\text{pos})=${live(r.probs[1].toFixed(4))}`,
+   {say:`预测结果：<b>('${r.pred}', ${Math.max(...r.probs).toFixed(4)})</b>`}
+ ]},
+ fw:'LSTM 必须按词串行一步步算、难并行，而且静态词表分不清一词多义——右侧 BERT 一次性解决两个痛点！'},
+
+{t:'范式 B：BERT 三重嵌入与动态语境 (“苹果”一词多义)',on:['bert'],code:['bt0'],inset:'apple',
+ cam:()=>PTV.fit(S,[B.bert],PTV.dir(.05,.24,1)),
+ d:'第 24 讲选用 104 语种 BERT（bert-base-multilingual-cased）：输入是 Token + Segment + Position 三块嵌入板直接相加，再靠多头自注意力让每个词看见整句话！结果“我爱吃苹果”和“苹果发布新手机”两个“苹果”的向量余弦相似度从静态的 1.0000 分裂到 0.0227！',
+ f:()=>[
+   'E = E_{\\text{Token}} + E_{\\text{Segment}} + E_{\\text{Position}}\\quad(\\text{长度上限 }512)',
+   {say:'静态词表 “苹果” cos = <b>1.0000</b> → BERT 上下文 cos = <b>0.0227</b>（水果 vs 科技彻底分开！）'}
+ ],
+ fw:'BERT 用并行自注意力取代 RNN 循环后，长度补齐的 <pad> 处理方式也变了——这就引出暗雷四（上）！'},
+
+{t:'暗雷四（上）：漏传 attention_mask，&lt;pad&gt; 偷走 60% 注意力！',on:['bert','attn'],code:['mk0'],own:'maskCtrl',inset:'mask',
+ cam:()=>PTV.fit(S,[B.bert,B.attn],PTV.dir(-.03,.24,1)),
+ d:'右边 18 根柱子是 [CLS] 对 3 个有效词 + N 个 &lt;pad&gt; 的 Softmax 注意力权重。把 attention_mask 关掉、拖 &lt;pad&gt; 滑块从 3 到 15：&lt;pad&gt; 居然抢走 60.03% 注意力，把原本 0.782 的正向句拽崩到 0.5076！打开 mask（加 −10⁹）后，补 3 个还是 15 个小数点后 6 位丝毫不差！',
+ f:()=>{const b=bertPadDemo(nPads,useMask);return [
+   `\\text{attn}(\\langle\\text{pad}\\rangle) = ${live(b.padPct.toFixed(2)+'\\%')},\\quad P(\\text{pos}) = ${live(b.prob.toFixed(6))}`,
+   {say:useMask?'<b>mask 已开启：</b>pad 位置加 -1e9，补 3 与补 15 输出完全一致 (0.782099)！':'<b style="color:#FDA4AF">暗雷四上引爆：</b>同样的话多补几个 0，预测概率暴跌 0.27！'}
+ ]},
+ fw:'记住这个“编码端用 mask 挡 pad”的动作；第 13 层 BART 生成摘要时，解码端还要配套把 labels 设成 -100！'},
+
+{t:'微调细节：AdamW no_decay 保护 LayerNorm 与 512 截断',on:['bert','attn'],code:['opt0'],own:'optCtrl',inset:'ln',
+ cam:()=>PTV.fit(S,[B.bert,B.attn],PTV.dir(0,.25,1)),
+ d:'第 24 讲微调 BERT 的标准工程配置：① 用 BCEWithLogitsLoss 合一算损失；② 给 AdamW 设 no_decay=["bias","LayerNorm.bias","LayerNorm.weight"]，防止 LayerNorm.weight=1.0 被 weight_decay 拽向 0；③ 超 512 词文档常用“头 128 + 尾 384”拼接截断。',
+ f:()=>{const a=adamwLN();return [
+   `\\text{LayerNorm.weight (500步)}:\\ ${noDecay?live('1.0000\\ (\\text{安全})'):'\\textcolor{#F97316}{'+a.decay+'\\ (\\text{被拽塌!})}'}`,
+   {say:'搭配 <b>get_linear_schedule_with_warmup</b>：前 10% 步热身防大梯度冲毁预训练权重'}
+ ]},
+ fw:'到这一步，分类（做选择题）已经登峰造极。下一层迈入生成式任务：让 BART 自己写新闻摘要！'}
+];
+
+const EXPS={
+lstmFlip:{t:'BiLSTM 精准复现 (\'neg\', 0.8874) 与 “not terrible” 翻转',no:1,step:1,on:['lstm'],code:['bi0','bi1'],own:'lstmCtrl',inset:'lstm',
+ cam:()=>PTV.fit(S,[B.lstm],PTV.dir(.05,.24,1)),
+ d:'点切换两个句子观察双向隐状态柱：原句 "This film is terrible!" 精确复现答疑篇 (\'neg\', 0.8874)；插入 "not" 后，正反双向同时翻转成 (\'pos\', 0.8602)！',
+ f:()=>{const r=bilstmSentiment(sentKey==='bad'?S_BAD:S_NOTBAD);return [{say:`<b>${r.tokens.join(' ')}</b> → <b>('${r.pred}', ${Math.max(...r.probs).toFixed(4)})</b>`}]},
+ fw:'对比第 11 层词袋模型，双向 LSTM 真正读懂了否定词修饰后面形容词的语序关系。'},
+
+maskBug:{t:'暗雷四（上）：关掉 attention_mask 看 &lt;pad&gt; 偷走 60.03% 注意力',no:2,step:3,on:['bert','attn'],code:['mk0'],own:'maskCtrl',inset:'mask',
+ cam:()=>PTV.fit(S,[B.bert,B.attn],PTV.dir(-.03,.24,1)),
+ d:'已关掉 attention_mask 并补 15 个 &lt;pad&gt;：看最右侧 15 根橙色 &lt;pad&gt; 柱疯狂吸走 60.03% 注意力，把正向概率拉崩到 0.507627！试着把滑块切回 3 个 &lt;pad&gt;（0.689530），再打开 mask 瞬间锁定 0.782099！',
+ f:()=>{const b=bertPadDemo(nPads,useMask);return [{say:`pad=<b>${nPads}</b> · mask=<b>${useMask?'ON':'OFF'}</b> · pad 偷走 <b>${b.padPct}%</b> · P(pos)=<b>${b.prob.toFixed(6)}</b>`}]},
+ fw:'线上推理单条不补 pad、离线评测整批补 pad：漏传 mask 会导致线上和离线结果神秘不一致！'},
+
+adamwLN:{t:'AdamW no_decay 保护 LayerNorm.weight 不被衰减拽塌',no:3,step:4,on:['bert','attn'],code:['opt0'],own:'optCtrl',inset:'ln',
+ cam:()=>PTV.fit(S,[B.bert,B.attn],PTV.dir(0,.25,1)),
+ d:'已关闭 no_decay 保护：观察 500 步衰减曲线，初值为 1.0 的 LayerNorm.weight 在 weight_decay 作用下持续下跌至 0.9048；重新开启 no_decay 立刻稳稳守在 1.0000！',
+ f:()=>[{say:noDecay?'<b>已保护：</b>bias / LayerNorm 衰减=0.0，权重稳守 1.0000':'<b style="color:#FDA4AF">未保护：</b>LayerNorm.weight 被衰减拽到 0.9048！'}],
+ fw:'这是 HuggingFace 官方脚本里每套 Transformer 微调代码都保留的固定范式。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  const r=bilstmSentiment(sentKey==='bad'?S_BAD:S_NOTBAD);
+  add('bi0','self.lstm = nn.LSTM(300, 300, num_layers=2, bidirectional=True, dropout=0.5, batch_first=True)');
+  add('bi1','feat = torch.cat([hidden[-1], hidden[-2]], dim=-1)  # (B, 600)',`# → ('${r.pred}', ${Math.max(...r.probs).toFixed(4)})`,1);
+  add('bt0','out = bert(input_ids, token_type_ids=seg, attention_mask=mask)  # pooled [CLS] (B, 768)');
+  const b=bertPadDemo(nPads,useMask);
+  add('mk0',useMask?`scores = scores.masked_fill(attention_mask == 0, -1e9)  # pads=${nPads}`:`# 未传 attention_mask！(pads=${nPads} 参与 softmax!)`,`# pad占比=${b.padPct}%, P=${b.prob.toFixed(6)}`,1);
+  add('opt0',noDecay?'no_decay = ["bias", "LayerNorm.bias", "LayerNorm.weight"]  # wd=0.0':'optimizer = AdamW(model.parameters(), lr=2e-5, weight_decay=0.01)  # 误衰 LN!',noDecay?'# LN.weight 稳守 1.0000':'# LN.weight 500步跌到 0.9048!',1);
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左岛：BiLSTM 5 词序列槽 + 正反双层管 + 拼接分类柱
+  MV.island(S,{group:'lstm',x:-4.6,y:-.8,z:0,w:4.2,d:2.4});
+  E.lstmCells=[];E.lstmTokLbs=[];
+  for(let i=0;i<5;i++){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(.54,.44,.54),new THREE.MeshLambertMaterial({color:0x38BDF8}));
+    m.position.set(-6.0+i*.7,-.4,0);m.userData.nvManual=true;
+    S.add('lstm',m);E.lstmCells.push(m);
+    E.lstmTokLbs.push(S.label('',[-6.0+i*.7,-.95,.48],{group:'lstm',cls:'sm'}));
+  }
+  PTV.tube(S,'lstm',[V3(-6.0,.25,.15),V3(-3.2,.25,.15)],0x38BDF8,.85,.032);
+  PTV.tube(S,'lstm',[V3(-3.2,.75,-.15),V3(-6.0,.75,-.15)],0xA78BFA,.85,.032);
+  E.lstmBar=MV.pillar(S,{group:'lstm',at:[-4.6,1.0,0],size:.55,scale:1,maxH:1.15,kind:'sign',value:-.88});
+  E.lstmLb=S.label('',[-4.6,2.45,0],{group:'lstm',cls:'err'});
+
+  // 2) 中岛：BERT 三重嵌入叠层 + 自注意力块 + [CLS] 输出头
+  MV.island(S,{group:'bert',x:.4,y:-.8,z:0,w:3.2,d:2.4});
+  const slabs=[
+    {y:-.55,c:0x38BDF8,t:'Token Emb'},
+    {y:-.18,c:0x00F2A9,t:'Segment Emb'},
+    {y:.19,c:0xA78BFA,t:'Position Emb (≤512)'}
+  ];
+  slabs.forEach(sl=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(2.35,.22,1.15),new THREE.MeshLambertMaterial({color:sl.c}));
+    m.position.set(.4,sl.y,0);S.add('bert',m);
+    S.label(sl.t,[.4,sl.y,.75],{group:'bert',cls:'sm',minPPU:26});
+  });
+  E.bertEnc=new THREE.Mesh(new THREE.BoxGeometry(2.1,.85,1.0),new THREE.MeshLambertMaterial({color:0x1D4ED8}));
+  E.bertEnc.position.set(.4,1.05,0);
+  PTV.wireTag(S,E.bertEnc,'mix','#5FE3FF',1.3);
+  S.add('bert',E.bertEnc);
+  S.label('12 层自注意力编码器',[.4,1.05,.68],{group:'bert',cls:'ac'});
+  E.clsNode=new THREE.Mesh(new THREE.SphereGeometry(.26,18,14),new THREE.MeshLambertMaterial({color:0x00F2A9}));
+  E.clsNode.position.set(.4,1.95,0);S.add('bert',E.clsNode);
+  E.bertLb=S.label('<b>[CLS]</b> · P(pos)=0.782099',[.4,2.48,0],{group:'bert',cls:'ok'});
+
+  // 3) 右岛：18 根注意力权重柱（前 3 根有效词，后 15 根 <pad>）+ 暗雷四（上）指示
+  MV.island(S,{group:'attn',x:5.3,y:-.8,z:0,w:4.8,d:2.4});
+  E.attnBars=new THREE.InstancedMesh(new THREE.BoxGeometry(.18,1,.36),new THREE.MeshLambertMaterial({color:0xffffff}),18);
+  E.attnBars.frustumCulled=false;
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  for(let i=0;i<18;i++){M.makeTranslation(3.3+i*.235,0,0);E.attnBars.setMatrixAt(i,M);E.attnBars.setColorAt(i,tc.set(0x38BDF8))}
+  E.attnBars.instanceMatrix.needsUpdate=true;E.attnBars.instanceColor.needsUpdate=true;
+  S.add('attn',E.attnBars);
+  E.maskCage=PTV.viewCage(S,{group:'attn',x:5.72,y:.2,z:0,w:3.55,h:1.8,d:.72,mode:'frag',wireColor:'#5FE3FF',label:'attention_mask = 0 隔离墙'});
+  E.maskCage.mesh.userData.nvManual=true;E.maskCage.edges.userData.nvManual=true;
+  S.label('3 个有效词',[3.55,-1.28,.85],{group:'attn',cls:'sm'});
+  S.label('最多 15 个 &lt;pad&gt; 填充格',[5.7,-1.28,.85],{group:'attn',cls:'sm'});
+  E.attnLb=S.label('',[5.3,2.35,0],{group:'attn',cls:'ok'});
+
+  B.lstm=PTV.b3(-6.9,-2.3,-1.2,2.7,-1.3,1.3);
+  B.bert=PTV.b3(-1.4,2.2,-1.2,2.7,-1.3,1.3);
+  B.attn=PTV.b3(2.8,7.9,-1.3,2.6,-1.3,1.3);
+  B.all=PTV.b3(-6.9,7.9,-1.3,2.7,-1.3,1.3);
+  S.box('all',{x:.5,y:.6,w:15.2,h:4.4});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  // BiLSTM 双向流
+  S.spark(V3(-6.0,.25,.2),V3(-3.2,.25,.2),{delay:0,color:S.C.fwd,dur:.75});
+  S.spark(V3(-3.2,.75,-.2),V3(-6.0,.75,-.2),{delay:.15,color:S.C.gP,dur:.75});
+  // BERT [CLS] 自注意力脉冲
+  for(let i=0;i<3;i++)S.spark(V3(3.3+i*.235,.9,0),V3(.4,1.95,0),{delay:.1+i*.12,color:S.C.acc,dur:.6});
+  if(!useMask&&nPads>0){
+    for(let k=0;k<Math.min(5,nPads);k++)S.spark(V3(4.15+k*.55,.5,0),V3(.4,1.95,0),{delay:.2+k*.1,color:S.C.neg,dur:.65});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  // BiLSTM 更新
+  const toks=sentKey==='bad'?S_BAD:S_NOTBAD;
+  const lr=bilstmSentiment(toks);
+  for(let i=0;i<5;i++){
+    const vis=i<toks.length;
+    E.lstmCells[i].visible=vis;
+    E.lstmTokLbs[i].el.textContent=vis?toks[i]:'';
+    if(vis){
+      const w=toks[i].toLowerCase().replace(/!/g,'');
+      E.lstmCells[i].material.color.setHex(w==='not'?0x00F2A9:w==='terrible'?0xF97316:0x38BDF8);
+    }
+  }
+  E.lstmBar.set(lr.pred==='pos'?lr.probs[1]:-lr.probs[0]);
+  E.lstmLb.el.innerHTML=`BiLSTM → <b>('${lr.pred}', ${Math.max(...lr.probs).toFixed(4)})</b>`;
+  E.lstmLb.el.className='lb '+(lr.pred==='pos'?'ok':'err');
+
+  // BERT + 注意力柱更新
+  const br=bertPadDemo(nPads,useMask);
+  E.clsNode.material.color.setHex(useMask?0x00F2A9:0xF97316);
+  E.bertLb.el.innerHTML=`<b>[CLS]</b> · P(pos) = ${br.prob.toFixed(6)}`;
+  E.bertLb.el.className='lb '+(useMask?'ok':'err');
+
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  const scaleH=4.2;
+  for(let i=0;i<18;i++){
+    const active=i<3+nPads;
+    const w=active?br.attn[i]:0;
+    const h=active?Math.max(.05,w*scaleH):.001;
+    const x=3.3+i*.235+(i>=3?.14:0);
+    M.compose(V3(x,-.72+h/2,0),new THREE.Quaternion(),V3(active?1:.001,h,active?1:.001));
+    E.attnBars.setMatrixAt(i,M);
+    tc.setHex(i<3?0x38BDF8:(useMask?0x334155:0xF97316));
+    E.attnBars.setColorAt(i,tc);
+  }
+  E.attnBars.instanceMatrix.needsUpdate=true;
+  E.attnBars.instanceColor.needsUpdate=true;
+  E.maskCage.mesh.visible=useMask&&nPads>0;
+  E.maskCage.edges.visible=useMask&&nPads>0;
+  if(E.maskCage.lb)E.maskCage.lb.el.style.display=(useMask&&nPads>0)?'':'none';
+  E.attnLb.el.innerHTML=useMask?`<b>mask=ON</b> · pad 偷走 0.00%`:`<b style="color:#FDA4AF">暗雷四上：pad 偷走 ${br.padPct.toFixed(2)}%!</b>`;
+  E.attnLb.el.className='lb '+(useMask?'ok':'err');
+}
+
+function ui(){
+  const lr=bilstmSentiment(sentKey==='bad'?S_BAD:S_NOTBAD);
+  const br=bertPadDemo(nPads,useMask);
+  $('#rLstm').textContent=`${lr.pred} (${Math.max(...lr.probs).toFixed(4)})`;
+  $('#rPadA').textContent=useMask?'0.00%（完全隔离）':`${br.padPct.toFixed(2)}%（被偷走!）`;
+  $('#rCls').textContent=br.prob.toFixed(6);
+  $('#sPad').value=nPads;$('#oPad').textContent=`${nPads} 格`;
+  $$('[data-sent]').forEach(b=>b.classList.toggle('on',b.dataset.sent===sentKey));
+  $('#bMask').classList.toggle('on',useMask);
+  $('#bMask').textContent=useMask?'attention_mask: 开启':'attention_mask: 关掉 (暗雷!)';
+  $('#bNoDec').classList.toggle('on',noDecay);
+  $('#bNoDec').textContent=noDecay?'AdamW no_decay 保护 LN':'AdamW 未排除 LN (会衰减)';
+  const err=!useMask&&nPads>0?`[暗雷四上] 未传 attention_mask！${nPads} 个 <pad> 偷走了 ${br.padPct.toFixed(2)}% 注意力，[CLS] 正向概率从 0.782099 漂移到 ${br.prob.toFixed(6)}！`:'';
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML=`<b>BiLSTM：</b>h_fwd=${lr.hf}, h_bwd=${lr.hb} → ('${lr.pred}', ${Math.max(...lr.probs).toFixed(4)})　｜　<b>BERT：</b>pad=${nPads}, P(pos)=${br.prob.toFixed(6)}`;
+}
+
+function inset(k,svg,txt){
+  if(k==='lstm'){
+    const r1=bilstmSentiment(S_BAD),r2=bilstmSentiment(S_NOTBAD);
+    txt.innerHTML='BiLSTM 否定翻转：P(pos) 对比';
+    PTV.chart(svg,{x:[0,2],y:[0,1.05],l:30,xt:[[.5,'terrible!'],[1.5,'not terrible!']],yt:[0,.5,1],grid:1,
+      bars:[{x0:.2,x1:.8,y:r1.probs[1],c:'#F97316'},{x0:1.2,x1:1.8,y:r2.probs[1],c:'#00F2A9'}]});
+  }else if(k==='apple'){
+    txt.innerHTML='“苹果”两语境余弦相似度';
+    PTV.chart(svg,{x:[0,2],y:[0,1.1],l:30,xt:[[.5,'静态词表'],[1.5,'BERT 动态']],yt:[0,.5,1],grid:1,
+      bars:[{x0:.2,x1:.8,y:1.0,c:'#F97316'},{x0:1.2,x1:1.8,y:0.0227,c:'#00F2A9'}]});
+  }else if(k==='ln'){
+    const p1=[],p2=[];let w=1;
+    for(let s=0;s<=500;s+=25){p1.push([s,1.0]);p2.push([s,w]);for(let j=0;j<25;j++)w-=0.02*0.01*w}
+    txt.innerHTML='LayerNorm.weight 随步数变化';
+    PTV.chart(svg,{x:[0,500],y:[.88,1.02],l:34,xt:[0,250,500],yt:[.9,.95,1],grid:1,
+      lines:[{p:p1,c:'#00F2A9',w:2},{p:p2,c:'#F97316',w:2,dash:noDecay?'3 3':''}]});
+  }else{
+    const pOn=[],pOff=[];
+    for(let n=0;n<=15;n++){pOn.push([n,bertPadDemo(n,true).prob]);pOff.push([n,bertPadDemo(n,false).prob])}
+    const cur=bertPadDemo(nPads,useMask);
+    txt.innerHTML='[CLS] 正向概率：<b style="color:#00F2A9">有mask稳如磐石</b> vs <b style="color:#F97316">无mask崩塌</b>';
+    PTV.chart(svg,{x:[0,15],y:[.45,.85],l:34,xt:[0,3,9,15],yt:[.5,.65,.8],grid:1,
+      lines:[{p:pOn,c:'#00F2A9',w:1.8},{p:pOff,c:'#F97316',w:1.8}],
+      dots:[{x:nPads,y:cur.prob,c:useMask?'#00F2A9':'#F43F5E',r:4}]});
+  }
+}
+
+const OWN={
+  lstmCtrl:()=>`<div class="seg"><span>切句子</span><button type="button" data-sent="bad" class="${sentKey==='bad'?'on':''}">terrible! (0.8874)</button><button type="button" data-sent="notbad" class="${sentKey==='notbad'?'on':''}">not terrible!</button></div>`,
+  maskCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="mask">${useMask?'关掉 mask（引爆暗雷四上）':'打开 mask（瞬间稳定）'}</button><button type="button" data-p="3">补 3 格</button><button type="button" data-p="15">补 15 格</button></div>`,
+  optCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="nd">${noDecay?'关闭 no_decay 看 LN 塌陷':'开启 no_decay 保护 LN'}</button></div>`
+};
+
+const L12=PTV.lesson({
+  n:12,steps:STEPS,exps:EXPS,
+  groups:['lstm','bert','attn'],base:['lstm','bert','attn'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[1,2,3,5],hi:['loader','model(x)','criterion','optimizer.step()'],note:{1:'带 attention_mask 入批',2:'BiLSTM 拼双向 / BERT 取 [CLS]',3:'BCEWithLogitsLoss',5:'AdamW 分组 no_decay + warmup'}}),
+  enter(s,{exp}){
+    if(exp==='lstmFlip'){sentKey='bad'}
+    else if(exp==='maskBug'){useMask=false;nPads=15}
+    else if(exp==='adamwLN'){noDecay=false;useMask=true}
+    else if(L12.is(1)){sentKey='bad'}
+    else if(L12.is(3)){useMask=false;nPads=15}
+    else{useMask=true;noDecay=true}
+  },
+  after(){pulse()}
+});
+
+$('#sPad').addEventListener('input',e=>{nPads=+e.target.value;L12.refresh(true)});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.sent){sentKey=t.dataset.sent;L12.refresh(true);pulse()}
+  else if(t.dataset.p!==undefined){nPads=+t.dataset.p;L12.refresh(true)}
+  else if(t.id==='bMask'||t.dataset.do==='mask'){useMask=!useMask;L12.refresh(true);pulse()}
+  else if(t.id==='bNoDec'||t.dataset.do==='nd'){noDecay=!noDecay;L12.refresh(true)}
+  else if(t.id==='bPulse'){pulse()}
+});
+L12.start();
+}
+</script>
+</body>
+</html>

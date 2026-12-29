@@ -16,11 +16,11 @@ window.PT_ROUTE=[
   {n:8,t:'一块卡不够用',q:'插上 4 张卡，为什么 DataParallel 先撑爆 0 号卡，DDP 怎么破局？',d:'.to(device)、DP 主卡瓶颈 vs DDP 多进程 spawn + DistributedSampler + Ring All-Reduce',l:'《PyTorch 实战》第 16 讲',href:'layer8-ddp.html'}
  ]},
  {h:'第四段：五大实战（视觉与 NLP 端到端落地）',c:'#F97316',items:[
-  {n:9,t:'图像分类与微调',q:'只有 10 张海报和猫图，怎么挑骨干、换头微调、按业务验收？',d:'VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、pop _fc 微调、Precision/Recall 与 badcase 日志',l:'《PyTorch 实战》第 08、14、17、18 讲'},
-  {n:10,t:'图像分割与 UNet',q:'从整图标签到像素级抠图，网络、损失和指标怎么变？',d:'Labelme→VOC、UNet 4 层跳跃桥、Soft DiceLoss 与 mIoU、暗雷三（forward 现建 BN 抓虫）',l:'《PyTorch 实战》第 19、20 讲'},
-  {n:11,t:'让文字进张量',q:'句子长短不一又不是数字，怎么切词、查表、对齐装进一个 batch？',d:'jieba 分词、词袋失序、TF-IDF/TextRank/LDA、nn.Embedding、collate_fn 与 pack_padded',l:'《PyTorch 实战》第 21、22、23 讲'},
-  {n:12,t:'从 LSTM 到 BERT',q:'同样给文本分类，自己练双向 LSTM 和微调多语言 BERT 差在哪几个零件？',d:'双向 LSTM 拼 hidden[-1/-2] 对照 BERT 三重嵌入、暗雷四（attention_mask）、AdamW no_decay',l:'《PyTorch 实战》第 22、23、24 讲'},
-  {n:13,t:'BART 摘要与基础模型',q:'从做选择题变成自己写摘要，输入、标签、推理与时代范式怎么变？',d:'ROUGE、BART 编解码、generate()、shift_tokens_right、labels=-100、Scaling Laws',l:'《PyTorch 实战》第 25 讲、加餐《基础模型》'}
+  {n:9,t:'图像分类与微调',q:'只有 10 张海报和猫图，怎么挑骨干、换头微调、按业务验收？',d:'VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、pop _fc 微调、Precision/Recall 与 badcase 日志',l:'《PyTorch 实战》第 08、14、17、18 讲',href:'layer9-classify.html'},
+  {n:10,t:'图像分割与 UNet',q:'从整图标签到像素级抠图，网络、损失和指标怎么变？',d:'Labelme→VOC、UNet 4 层跳跃桥、Soft DiceLoss 与 mIoU、暗雷三（forward 现建 BN 抓虫）',l:'《PyTorch 实战》第 19、20 讲',href:'layer10-segment.html'},
+  {n:11,t:'让文字进张量',q:'句子长短不一又不是数字，怎么切词、查表、对齐装进一个 batch？',d:'jieba 分词、词袋失序、TF-IDF/TextRank/LDA、nn.Embedding、collate_fn 与 pack_padded',l:'《PyTorch 实战》第 21、22、23 讲',href:'layer11-text.html'},
+  {n:12,t:'从 LSTM 到 BERT',q:'同样给文本分类，自己练双向 LSTM 和微调多语言 BERT 差在哪几个零件？',d:'双向 LSTM 拼 hidden[-1/-2] 对照 BERT 三重嵌入、暗雷四（attention_mask）、AdamW no_decay',l:'《PyTorch 实战》第 22、23、24 讲',href:'layer12-lstm-bert.html'},
+  {n:13,t:'BART 摘要与基础模型',q:'从做选择题变成自己写摘要，输入、标签、推理与时代范式怎么变？',d:'ROUGE、BART 编解码、generate()、shift_tokens_right、labels=-100、Scaling Laws + 独立 pomo 水墨收束',l:'《PyTorch 实战》第 25 讲、加餐《基础模型》',href:'layer13-bart.html'}
  ]},
  {h:'最后',c:'#00F2A9',items:[
   {n:'汇总层',t:'PyTorch 工程全图',q:'接到一个真实项目，5 行心跳该换哪几个零件、躲哪些暗雷？',d:'14 座工程石岛、5 行换零件控制台、4 颗暗雷排雷台、选型树与速查词典',l:'《PyTorch 实战》全课、答疑篇、结束语'}

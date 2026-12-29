@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第13层 实战五：BART 自动摘要与基础模型时代（暗雷四下 + 泼墨收束）</title>
+<meta name="description" content="对齐第 25 讲与加餐《基础模型》：对比抽取式与 BART 生成式 ROUGE-1/2/L，拆开 pipeline 到 generate()，演练暗雷四下（shift_tokens_right 与 labels=-100），并以独立 pomo 泼墨画卷收束全课。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+<style>
+/* 独立 pomo 水墨收束画卷区：严格与上方深空 nnviz 分离，绝不混用 */
+.pomo-band{background:#F3EDE2;color:#1F2428;border-top:1px solid #D8CEBE;padding:clamp(32px,5vw,56px) 0}
+.pomo-band h2{color:#1C1917;margin:0 0 8px;font-family:"Noto Sans SC",serif;font-weight:900;letter-spacing:.04em}
+.pomo-band .sub{color:#57534E;margin:0 0 18px;max-width:74ch;font-size:15px;line-height:1.7}
+.pomo-wrap{background:#FAF6EE;border:1px solid #D6CBB8;border-radius:14px;padding:16px;box-shadow:0 12px 32px rgba(28,25,23,.08)}
+.pomo-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:480px;border-radius:10px;overflow:hidden;background:#F4EFE4}
+.pomo-stage canvas{display:block;width:100%!important;height:100%!important}
+.pomo-ctrl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px dashed #D6CBB8;font-size:13.5px;color:#44403C}
+.pomo-ctrl button{background:#1C1917;color:#FAF6EE;border:0;border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:600;font-size:13px}
+.pomo-ctrl button.alt{background:#E7DFD1;color:#292524}
+.pomo-ctrl label{display:inline-flex;align-items:center;gap:8px}
+.pomo-note{margin:10px 0 0;font-size:13px;color:#78716C;line-height:1.6}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第13层：实战五 · BART 自动摘要与基础模型时代（暗雷四下）</h1>
+<p>前四关模型都在做选择题，第 25 讲终于要让模型<strong>自己写文章</strong>。这一页用 CNN 真实新闻演练 <strong>ROUGE-1/2/L</strong> 与 <strong>BART 编解码自回归生成</strong>，拆开 <code>pipeline("summarization")</code>，引爆 <strong>暗雷四（下）：漏设 <code>labels = -100</code> 稀释 60% 梯度</strong>，最后在底部用独立 <code>pomo</code> 宣纸水墨画卷为十四层主线收束！</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="ROUGE 与 Scaling Laws 曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>BART 双向编码器（读懂原文） · <i style="background:#A78BFA"></i>交叉注意力桥 · <i style="background:var(--acc)"></i>自回归解码器（逐词写摘要） · <i style="background:#5FE3FF"></i>线框：labels=-100 忽略区 · <i style="background:var(--neg)"></i>未忽略 &lt;pad&gt; 稀释梯度</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前摘要方式</span><output id="rSum">BART 生成式</output></div>
+      <div class="big"><span>ROUGE-1 / 2 / L</span><output id="rRouge">0.963 / 0.880 / 0.963</output></div>
+      <div><span>已自回归生成词</span><output id="rGen">14 / 14 词</output></div>
+      <div><span>有效词梯度占比</span><output id="rGrad">100.0%（Loss 2.40）</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="摘要与解码控制">
+        <span>摘要对比</span>
+        <button type="button" data-sm="ext">抽取式摘要 (LCS=3)</button>
+        <button type="button" data-sm="gen" class="on">BART 生成式 (LCS=13)</button>
+        <button type="button" id="bStepGen" class="pri">自回归写下一个词</button>
+      </div>
+      <div class="seg" role="group" aria-label="暗雷四下开关">
+        <span>暗雷四下</span>
+        <button type="button" id="bIgn" class="on">labels[pad] = -100（安全）</button>
+        <button type="button" id="bPulse">发一轮编解码流</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 25 讲 BartForConditionalGeneration.generate()（并修正原稿路径笔误）与 labels=-100，数值与 ref/layer13.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="BART 自动摘要与暗雷四下 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<!-- 独立 pomo 水墨收束画卷（独立 WebGLRenderer，严格不与上方 nnviz 混用） -->
+<section class="pomo-band" id="pomoSection"><div class="in">
+  <h2>全课水墨收束 · 从 24 个字节到万象基础模型（独立 <code>pomo.js</code> 宣纸画卷）</h2>
+  <p class="sub">前 13 层我们在深空网格里拆解了每一根字节、梯度和注意力柱；收束一笔，退开半步——这块独立的宣纸画布用 <code>pomo.js</code> 泼墨写意：左边是 24 字节内存石桥，右边是基础模型远山，小猫坐桥望岳。<em>（遵守 <code>pomo</code> 渲染规范：与 <code>nnviz</code> 物理隔离在独立画布中，白字不压纸、数值不失色。）</em></p>
+  <div class="pomo-wrap">
+    <div class="pomo-stage" id="pomoStage"></div>
+    <div class="pomo-ctrl">
+      <button type="button" id="bInkAgain">重落一笔（换笔意）</button>
+      <button type="button" id="bInkToggle" class="alt">看底层三维素模</button>
+      <label>工 ↔ 写 <code>free</code> <input type="range" id="sFree" min="0.25" max="0.90" step="0.05" value="0.65"><strong id="oFree">0.65</strong></label>
+      <span id="pomoStat">滑入视野自动落墨…</span>
+    </div>
+    <p class="pomo-note">题款：「字节成山河 墨落万象生」 · 印文：「火炬」。六套画风（pleintoon / matrix-code / mvworld / nnviz / wireframe / pomo）至此全部各司其职、圆满合流。</p>
+  </div>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>CNN 真实新闻：抽取式 vs BART 生成式 ROUGE-1 / 2 / L 对决</b>同样总结 Liana Barrientos 十次骗婚案新闻，硬摘原句 ROUGE-L 只有 0.2222（LCS=3 词）；BART 提炼重写后 ROUGE-1/L 飙至 0.9630、ROUGE-2 达 0.8800（LCS=13 词）！</span><button type="button" data-try="rougeCmp">设好这个场景</button></li>
+    <li><span><b>把一行 pipeline("summarization") 拆成逐词自回归 generate()</b>点击「自回归写下一个词」，亲眼看解码器如何每步只凭已生成的前缀 + 编码器记忆吐出下一个词，直到输出 &lt;/s&gt; 停止！</span><button type="button" data-try="autoReg">设好这个场景</button></li>
+    <li><span><b>暗雷四（下）：漏设 labels[labels == pad_id] = -100，假低 Loss 稀释 60% 梯度！</b>8 个真实摘要词 + 12 个 &lt;pad&gt;：不设 -100 时总损失虚低成 0.9900（好像训得很好），其实 60% 梯度都在白白拟合 &lt;pad&gt;，有效词梯度权重只剩 40.0%！</span><button type="button" data-try="ignoreTrap">设好这个场景</button></li>
+  </ol>
+  <p class="note">ROUGE-1/2/L（含精确 LCS 动态规划）及 labels=-100 梯度占比计算与 ref/layer13.py 逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>shift_tokens_right</b><span>Seq2Seq 训练时解码器输入要右移一格（开头插 &lt;bos&gt;），与目标 labels 错开一位实现“用前文预测下一个词”（Teacher Forcing）。</span></div>
+    <div><b>原稿小勘误提示</b><span>第 25 讲正文有一处模型名多打了一遍前缀 'facebook/facebook/bart-large-cnn'，真实 HuggingFace ID 应为 'facebook/bart-large-cnn'。</span></div>
+    <div><b>datasets + Seq2SeqTrainer</b><span>把 DataLoader、混合精度、多卡 DDP、ROUGE 评测和 checkpoint 全打包成配置驱动的工程闭环。</span></div>
+    <div><b>Scaling Laws 与基础模型</b><span>参数量 N、数据量 D、算力 C 呈幂律扩展，催生出 BERT → GPT-3 → CLIP → PaLM → GPT-4 的通用底座时代。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为 BART 训练时也是一个词一个词串行解码</b>训练阶段用 Teacher Forcing + 因果下三角掩码，整条目标摘要一次并行前向算完；只有推理调用 model.generate() 时才逐词自回归循环！</div>
+    <div><b>看到训练 Loss 从 2.40 降到 0.99 以为模型变聪明了</b>如果忘了把目标里的 pad_token_id 替换成 -100，模型学会猛输出 &lt;pad&gt; 就能把平均 Loss 刷得很低，生成出来的摘要却支离破碎！</div>
+    <div><b>把 ROUGE-L 的 L 理解成“长度”</b>L 是 Longest Common Subsequence（最长公共子序列），允许中间插词但要求词序一致，比纯词袋重叠更能反映句意通顺度。</div>
+    <div><b>以为有了大模型以后前面 12 层 PyTorch 底层全白学了</b>不管是千亿参数的 LLM 还是多模态底座，底层跑的依然是第 0 层的连续 Storage、第 3 层的 Autograd、第 4 层的 5 行心跳和第 8 层的分布式梯度同步！</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pomo--v1.0.0/plugins/pomo/skills/pomo-render-style/assets/pomo/pomo.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer13.py 逐位一致的计算 ---------- */
+const REF_SUM='liana barrientos was charged with fraud after marrying ten men in new york';
+const EXT_SUM='liana barrientos has been married ten times and prosecutors say she filed false licenses';
+const GEN_SUM='liana barrientos was charged with fraud after marrying ten men in bronx new york';
+const GEN_TOKS=GEN_SUM.split(' ');
+
+function rougeScores(candStr,refStr){
+  const cand=candStr.toLowerCase().split(' '),ref=refStr.toLowerCase().split(' ');
+  const c1={};cand.forEach(w=>c1[w]=(c1[w]||0)+1);
+  let h1=0;ref.forEach(w=>{if(c1[w]>0){h1++;c1[w]--}});
+  const r1p=h1/cand.length,r1r=h1/ref.length,r1=(r1p+r1r)?2*r1p*r1r/(r1p+r1r):0;
+  const c2={};for(let i=0;i<cand.length-1;i++){const k=cand[i]+' '+cand[i+1];c2[k]=(c2[k]||0)+1}
+  let h2=0;for(let i=0;i<ref.length-1;i++){const k=ref[i]+' '+ref[i+1];if(c2[k]>0){h2++;c2[k]--}}
+  const r2p=h2/Math.max(1,cand.length-1),r2r=h2/Math.max(1,ref.length-1),r2=(r2p+r2r)?2*r2p*r2r/(r2p+r2r):0;
+  const m=cand.length,n=ref.length,dp=[...Array(m+1)].map(()=>Array(n+1).fill(0));
+  for(let i=0;i<m;i++)for(let j=0;j<n;j++)dp[i+1][j+1]=cand[i]===ref[j]?dp[i][j]+1:Math.max(dp[i][j+1],dp[i+1][j]);
+  const lcs=dp[m][n],rlp=lcs/m,rlr=lcs/n,rl=(rlp+rlr)?2*rlp*rlr/(rlp+rlr):0;
+  return {r1:+r1.toFixed(4),r2:+r2.toFixed(4),rl:+rl.toFixed(4),lcs};
+}
+const R_EXT=rougeScores(EXT_SUM,REF_SUM);
+const R_GEN=rougeScores(GEN_SUM,REF_SUM);
+function padAudit(useIgn){
+  const real=8,pad=12,rl=2.4,pl=0.05,tot=real+pad;
+  const loss=useIgn?rl:(real*rl+pad*pl)/tot;
+  const share=useIgn?100.0:(real/tot)*100;
+  return {loss:+loss.toFixed(4),share:+share.toFixed(1),real,pad};
+}
+const FM_ERAS=[
+  {yr:'2018',name:'BERT',p:0.34,c:0x38BDF8},
+  {yr:'2020',name:'GPT-3',p:175,c:0x00F2A9},
+  {yr:'2021',name:'CLIP',p:0.4,c:0xA78BFA},
+  {yr:'2022',name:'PaLM',p:540,c:0xF97316},
+  {yr:'2023',name:'GPT-4',p:1000,c:0x00F2A9}
+];
+
+/* ---------- 状态 ---------- */
+let sumMode='gen',genStep=GEN_TOKS.length,useIgn=true;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['encdec','padBar','eras'],code:['b0','b1','ign0'],inset:'rouge',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'左半场是 BART 双向编码器 → 交叉注意力桥 → 自回归解码器，中下方是 20 格目标标签条（8 个真实摘要词 + 12 个 &lt;pad&gt; 演练暗雷四下），最右是加餐《基础模型》从 BERT 到 GPT-4 的演进里程碑石柱。',
+ f:()=>{const r=sumMode==='gen'?R_GEN:R_EXT;return [
+   `\\text{ROUGE-1}=${live(r.r1.toFixed(4))},\\ \\text{ROUGE-2}=${live(r.r2.toFixed(4))},\\ \\text{ROUGE-L}=${live(r.rl.toFixed(4))}`,
+   {say:`当前 ${sumMode==='gen'?'BART 生成式 (LCS=13)':'抽取式 (LCS=3)'} · labels=-100 <b>${useIgn?'已开启 (100% 有效梯度)':'未开启 (仅 40% 有效梯度!)'}</b>`}
+ ]},
+ fw:'看完主舞台后，记得往下滚一点，欣赏底部独立宣纸画布上由 pomo.js 泼墨收束的全课水墨画卷！'},
+
+{t:'抽取式 vs 生成式与 ROUGE-1 / ROUGE-2 / ROUGE-L',on:['encdec'],code:['b0'],own:'sumCtrl',inset:'rouge',
+ cam:()=>PTV.fit(S,[B.encdec],PTV.dir(.04,.24,1)),
+ d:'第 25 讲以 CNN 的 Liana Barrientos 十次骗婚案新闻为例：抽取式直接剪贴原句，词序生硬（ROUGE-L=0.2222, LCS=3）；BART 先通读全文再重新遣词造句，ROUGE-1/L 跃升至 0.9630、二元组连贯度 ROUGE-2 高达 0.8800！',
+ f:()=>{const r=sumMode==='gen'?R_GEN:R_EXT;return [
+   `\\text{ROUGE-L} = F_1(\\text{LCS}) = ${live(r.rl.toFixed(4))}\\quad(\\text{最长公共子序列 }${r.lcs}\\text{ 词})`,
+   {say:sumMode==='gen'?'<b>BART 摘要：</b>"liana barrientos was charged with fraud after marrying ten men in bronx new york"':'<b>抽取摘要：</b>"liana barrientos has been married ten times and prosecutors say she filed false licenses"'}
+ ]},
+ fw:'BART 为什么比纯编码器 BERT 更擅长写摘要？因为它把“双向去噪编码器”和“自回归解码器”合二为一！'},
+
+{t:'拆开 pipeline("summarization")：BART 编解码与自回归 generate()',on:['encdec'],code:['b0','b1'],own:'genCtrl',inset:'rouge',
+ cam:()=>PTV.fit(S,[B.encdec],PTV.dir(.04,.24,1)),
+ d:'一行 pipeline("summarization") 背后其实是三步：BartTokenizer 分词 → BartForConditionalGeneration.from_pretrained("facebook/bart-large-cnn") 读入原文（注意原稿有一处多写一遍 facebook/ 的小笔误）→ model.generate(max_length=130, early_stopping=True) 逐词吐出摘要！点按钮亲自一步步解码！',
+ f:()=>[
+   'P(y_1,\\dots,y_T\\mid x) = \\prod_{t=1}^{T} P(y_t \\mid y_{<t},\\ \\text{Encoder}(x))',
+   {say:`当前已解码 <b>${genStep}/${GEN_TOKS.length}</b> 词：<code>${GEN_TOKS.slice(0,genStep).join(' ')||'<s>'}</code>`}
+ ],
+ fw:'推理时一个词一个词生成，但训练微调 BART 时要把整条目标摘要喂进 CrossEntropy——这就迎来最后半颗大雷！'},
+
+{t:'暗雷四（下）：shift_tokens_right 与 labels[pad] = -100',on:['encdec','padBar'],code:['ign0','ign1'],own:'ignCtrl',inset:'pad',
+ cam:()=>PTV.fit(S,[B.pad],PTV.dir(.02,.26,1)),
+ d:'解码器训练时，输入右移一格（shift_tokens_right）用前文预测下一词；目标标签 labels 末尾补了 12 个 &lt;pad&gt;。如果忘了把它们替换成 -100（CrossEntropyLoss 默认 ignore_index），12 个极易猜对的 &lt;pad&gt; 会把总 Loss 虚假拉低到 0.9900，却抢走 60% 梯度！',
+ f:()=>{const a=padAudit(useIgn);return [
+   `\\text{观测 Loss} = ${live(a.loss.toFixed(4))},\\quad \\text{有效摘要词梯度权重} = ${live(a.share.toFixed(1)+'\\%')}`,
+   {say:useIgn?'<b>已设 labels=-100：</b>蓝线框屏蔽 12 个 &lt;pad&gt;，100% 梯度精准砸在 8 个有效摘要词上！':'<b style="color:#FDA4AF">暗雷四下引爆：</b>Loss 虚降到 0.99 迷惑你，真正有效词只分到 40% 梯度！'}
+ ]},
+ fw:'至此，暗雷四（上：编码端 attention_mask + 下：解码端 labels=-100）全套排清！最后抬头看基础模型时代。'},
+
+{t:'加餐《基础模型》：Scaling Laws 与通用底座时代',on:['eras'],code:['fm0'],inset:'scale',
+ cam:()=>PTV.fit(S,[B.eras],PTV.dir(.04,.24,1)),
+ d:'加餐《基础模型》点破了大趋势：从单任务手写 CNN/LSTM，进化到用大规模自监督预训练出通用底座（BERT → GPT-3 → CLIP 多模态 → PaLM → GPT-4），遵循 Scaling Laws 幂律随着算力、数据、参数稳步降损。而无论模型多大，底层驱动它的依旧是你亲手走通的这 14 层 PyTorch 引擎！',
+ f:()=>[
+   'L(N) \\approx (N_c / N)^{\\alpha_N},\\quad \\text{预训练通用底座} \\xrightarrow{\\text{微调 / 提示}} \\text{千行百业}',
+   {say:'往下滑一点，还有为全课专门准备的 <b>pomo.js 泼墨水墨收束画卷</b>！'}
+ ],
+ fw:'十四层主线功德圆满！回看整条路线，或向下体验独立的宣纸泼墨收束。'}
+];
+
+const EXPS={
+rougeCmp:{t:'CNN 新闻对决：抽取式 (0.2222) vs BART 生成式 (0.9630)',no:1,step:1,on:['encdec'],code:['b0'],own:'sumCtrl',inset:'rouge',
+ cam:()=>PTV.fit(S,[B.encdec],PTV.dir(.04,.24,1)),
+ d:'一键切换抽取式与 BART 生成式：观察 ROUGE-1 / ROUGE-2 / ROUGE-L 三组柱状图从 0.22/0.08/0.22 飙升到 0.96/0.88/0.96！',
+ f:()=>{const r=sumMode==='gen'?R_GEN:R_EXT;return [{say:`ROUGE-1=<b>${r.r1}</b> · ROUGE-2=<b>${r.r2}</b> · ROUGE-L=<b>${r.rl}</b> (LCS=${r.lcs})`}]},
+ fw:'ROUGE 衡量召回与连贯重叠，是自动摘要和 Seq2Seq 评测的行业标尺。'},
+
+autoReg:{t:'拆开 pipeline：逐词自回归解码演示',no:2,step:2,on:['encdec'],code:['b0','b1'],own:'genCtrl',inset:'rouge',
+ cam:()=>PTV.fit(S,[B.encdec],PTV.dir(.04,.24,1)),
+ d:'已重置解码器到第 1 个词：反复点「自回归写下一个词」，观察青绿解码槽逐格点亮、每步只看左侧已生成词和交叉注意力记忆！',
+ f:()=>[{say:`已生成 (${genStep}/${GEN_TOKS.length})：<code>${GEN_TOKS.slice(0,genStep).join(' ')}</code>`}],
+ fw:'因为推理必须串行吐词，KV-Cache 优化才成为今天大模型推理提速的核心战场。'},
+
+ignoreTrap:{t:'暗雷四（下）：漏设 labels=-100，假低 Loss 稀释 60% 梯度',no:3,step:3,on:['encdec','padBar'],code:['ign0','ign1'],own:'ignCtrl',inset:'pad',
+ cam:()=>PTV.fit(S,[B.pad],PTV.dir(.02,.26,1)),
+ d:'已关闭 labels=-100 保护：看 12 格橙色 &lt;pad&gt; 全部暴露参与算 Loss，观测损失假低成 0.9900，真实摘要词的梯度权重被直接稀释到 40.0%！一键开启 -100 蓝线框罩住它们立刻恢复 100%！',
+ f:()=>{const a=padAudit(useIgn);return [{say:`Loss=<b>${a.loss}</b> · 真实摘要词梯度权重=<b>${a.share}%</b>`}]},
+ fw:'写任何 Seq2Seq / Causal LM / 语义分割忽略区域，CrossEntropyLoss 的 ignore_index=-100 都是救命防线！'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('b0','model = BartForConditionalGeneration.from_pretrained("facebook/bart-large-cnn")','# 修正原稿多写的 facebook/ 前缀');
+  add('b1',`ids = model.generate(inputs, max_length=130, early_stopping=True)`,`# 自回归解码 ${genStep}/${GEN_TOKS.length} 词`,1);
+  const a=padAudit(useIgn);
+  add('ign0','decoder_input_ids = shift_tokens_right(labels, pad_id, decoder_start_id)');
+  add('ign1',useIgn?'labels[labels == tokenizer.pad_token_id] = -100  # 忽略 <pad> 损失':'# 漏设 -100！12 个 <pad> 参与 CrossEntropyLoss 平均！',`# Loss=${a.loss}, 有效词梯度=${a.share}%`,1);
+  add('fm0','trainer = Seq2SeqTrainer(model=model, args=args, train_dataset=ds["train"])','# 自动托管 DDP 与 ROUGE 评测');
+  return L;
+}
+
+/* ---------- 3D 场景（上方深空 nnviz + mvworld + wireframe） ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.8,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左中：BART 编码器 → 交叉注意力桥 → 自回归解码器
+  MV.island(S,{group:'encdec',x:-2.3,y:-.85,z:0,w:7.2,d:2.5});
+  // 编码器 4 块
+  for(let i=0;i<4;i++){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(.46,1.35,.82),new THREE.MeshLambertMaterial({color:0x38BDF8}));
+    m.position.set(-5.1+i*.58,.08,0);S.add('encdec',m);
+  }
+  S.label('<b>BART 双向编码器</b><br><span>读懂 CNN 整篇新闻</span>',[-4.2,1.35,0],{group:'encdec',cls:'ac'});
+  // 交叉注意力桥
+  PTV.tube(S,'encdec',[V3(-3.0,.5,0),V3(-1.95,1.25,0),V3(-.95,.5,0)],0xA78BFA,.88,.04);
+  S.label('Cross-Attention',[-1.95,1.55,0],{group:'encdec',cls:'sm'});
+  // 解码器 14 词自回归格（排 2 行 × 7 列）
+  E.decMesh=new THREE.InstancedMesh(new THREE.BoxGeometry(.38,.36,.34),new THREE.MeshLambertMaterial({color:0xffffff}),14);
+  E.decMesh.frustumCulled=false;
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  for(let i=0;i<14;i++){
+    const r=Math.floor(i/7),c=i%7;
+    M.makeTranslation(-.75+c*.44,.48-r*.48,0);
+    E.decMesh.setMatrixAt(i,M);E.decMesh.setColorAt(i,tc.set(0x00F2A9));
+  }
+  E.decMesh.instanceMatrix.needsUpdate=true;E.decMesh.instanceColor.needsUpdate=true;
+  S.add('encdec',E.decMesh);
+  E.decLb=S.label('',[.55,1.35,0],{group:'encdec',cls:'ok'});
+
+  // 2) 中下：20 格暗雷四（下）目标 labels 槽（8 真实词 + 12 <pad>）
+  MV.island(S,{group:'padBar',x:-1.5,y:-1.75,z:2.1,w:7.8,d:1.3});
+  E.labMesh=new THREE.InstancedMesh(new THREE.BoxGeometry(.31,.38,.36),new THREE.MeshLambertMaterial({color:0xffffff}),20);
+  E.labMesh.frustumCulled=false;
+  for(let i=0;i<20;i++){
+    M.makeTranslation(-5.05+i*.37,-1.45,2.1);
+    E.labMesh.setMatrixAt(i,M);E.labMesh.setColorAt(i,tc.set(i<8?0x38BDF8:0xF97316));
+  }
+  E.labMesh.instanceMatrix.needsUpdate=true;E.labMesh.instanceColor.needsUpdate=true;
+  S.add('padBar',E.labMesh);
+  E.ignCage=PTV.viewCage(S,{group:'padBar',x:-.05,y:-1.45,z:2.1,w:4.45,h:.54,d:.54,mode:'frag',wireColor:'#5FE3FF',label:'ignore_index = -100'});
+  E.ignCage.mesh.userData.nvManual=true;E.ignCage.edges.userData.nvManual=true;
+  E.padLb=S.label('',[-1.5,-.78,2.1],{group:'padBar',cls:'ok'});
+
+  // 3) 右侧：基础模型里程碑 5 根对数刻度石柱
+  MV.island(S,{group:'eras',x:4.4,y:-.85,z:0,w:4.6,d:2.4});
+  FM_ERAS.forEach((fm,i)=>{
+    const h=Math.max(.35,Math.log10(fm.p*10+1)*.72);
+    const m=new THREE.Mesh(new THREE.BoxGeometry(.48,h,.48),new THREE.MeshLambertMaterial({color:fm.c}));
+    const x=2.7+i*.85;
+    m.position.set(x,-.8+h/2,0);S.add('eras',m);
+    S.label(`<b>${fm.name}</b><br><span>${fm.yr}</span>`,[x,-.8+h+.42,0],{group:'eras',cls:'sm'});
+  });
+  S.label('基础模型时代（对数参数尺度）',[4.4,2.35,0],{group:'eras',cls:'ac'});
+
+  B.encdec=PTV.b3(-6.0,2.4,-1.2,2.1,-1.3,1.3);
+  B.pad=PTV.b3(-5.6,2.8,-2.1,-.3,1.2,3.0);
+  B.eras=PTV.b3(2.0,6.9,-1.2,2.6,-1.3,1.3);
+  B.all=PTV.b3(-6.0,6.9,-2.1,2.6,-1.3,3.0);
+  S.box('all',{x:.4,y:.3,w:13.5,h:5.0});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  for(let k=0;k<3;k++){
+    S.spark(V3(-5.1,.2,0),V3(-3.3,.2,0),{delay:k*.14,color:S.C.fwd,dur:.5});
+    S.spark(V3(-3.0,.5,0),V3(-.8,.5,0),{delay:.35+k*.14,color:S.C.gP,dur:.55});
+    S.spark(V3(-.75,.48,0),V3(1.8,.05,0),{delay:.75+k*.14,color:S.C.acc,dur:.55});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  const tc=new THREE.Color();
+  for(let i=0;i<14;i++){
+    const on=i<genStep;
+    tc.setHex(on?(sumMode==='gen'?0x00F2A9:0xF97316):0x1E293B);
+    E.decMesh.setColorAt(i,tc);
+  }
+  E.decMesh.instanceColor.needsUpdate=true;
+  E.decLb.el.innerHTML=`<b>自回归解码器</b> · ${genStep}/14 词 (${sumMode==='gen'?'ROUGE-L 0.963':'抽取 0.222'})`;
+
+  for(let i=0;i<20;i++){
+    tc.setHex(i<8?0x38BDF8:(useIgn?0x1E293B:0xF97316));
+    E.labMesh.setColorAt(i,tc);
+  }
+  E.labMesh.instanceColor.needsUpdate=true;
+  E.ignCage.mesh.visible=useIgn;E.ignCage.edges.visible=useIgn;
+  if(E.ignCage.lb)E.ignCage.lb.el.style.display=useIgn?'':'none';
+  const a=padAudit(useIgn);
+  E.padLb.el.innerHTML=useIgn?`<b>labels=-100 已开启</b> · 100% 梯度聚焦 8 个真实词 (Loss ${a.loss})`:`<b style="color:#FDA4AF">暗雷四下：未设 -100 · Loss 虚低 ${a.loss}，有效词仅分 40% 梯度!</b>`;
+  E.padLb.el.className='lb '+(useIgn?'ok':'err');
+}
+
+function ui(){
+  const r=sumMode==='gen'?R_GEN:R_EXT,a=padAudit(useIgn);
+  $('#rSum').textContent=sumMode==='gen'?'BART 生成式':'抽取式摘要';
+  $('#rRouge').textContent=`${r.r1.toFixed(3)} / ${r.r2.toFixed(3)} / ${r.rl.toFixed(3)}`;
+  $('#rGen').textContent=`${genStep} / ${GEN_TOKS.length} 词`;
+  $('#rGrad').textContent=`${a.share.toFixed(1)}%（Loss ${a.loss.toFixed(2)}）`;
+  $$('[data-sm]').forEach(b=>b.classList.toggle('on',b.dataset.sm===sumMode));
+  $('#bIgn').classList.toggle('on',useIgn);
+  $('#bIgn').textContent=useIgn?'labels[pad] = -100（安全）':'未设 -100（梯度被稀释!）';
+  $('#errBox').hidden=useIgn;
+  if(!useIgn)$('#errBox').textContent='[暗雷四下] labels 未将 12 个 <pad> 设为 -100！观测 Loss 虚降到 0.9900，实际 60% 梯度被 <pad> 吃掉，有效摘要词只剩 40.0% 梯度权重！';
+  $('#status').innerHTML=`<b>参考摘要：</b>"${REF_SUM}"　｜　<b>当前解码：</b>${GEN_TOKS.slice(0,genStep).join(' ')}`;
+}
+
+function inset(k,svg,txt){
+  if(k==='pad'){
+    txt.innerHTML='有效词梯度权重：<b style="color:#00F2A9">-100 (100%)</b> vs <b style="color:#F97316">漏设 (40%)</b>';
+    PTV.chart(svg,{x:[0,2],y:[0,110],l:30,xt:[[.5,'设 -100'],[1.5,'漏设 -100']],yt:[0,50,100],grid:1,
+      bars:[{x0:.22,x1:.78,y:100,c:'#00F2A9'},{x0:1.22,x1:1.78,y:40,c:'#F97316'}]});
+  }else if(k==='scale'){
+    const pts=[];for(let x=0;x<=10;x+=.5)pts.push([x,4.2*Math.pow(x+1,-.55)]);
+    txt.innerHTML='Scaling Laws：测试损失随算力幂律下降';
+    PTV.chart(svg,{x:[0,10],y:[0,4.5],l:30,xt:[[0,'10¹⁸'],[5,'10²¹'],[10,'10²⁴']],yt:[1,2.5,4],grid:1,
+      lines:[{p:pts,c:'#00F2A9',w:2}]});
+  }else{
+    txt.innerHTML='ROUGE 对比：<b style="color:#00F2A9">BART 生成</b> vs <b style="color:#F97316">抽取式</b>';
+    PTV.chart(svg,{x:[0,3],y:[0,1.08],l:30,xt:[[.5,'ROUGE-1'],[1.5,'ROUGE-2'],[2.5,'ROUGE-L']],yt:[0,.5,1],grid:1,
+      bars:[
+        {x0:.14,x1:.48,y:R_GEN.r1,c:'#00F2A9'},{x0:.52,x1:.86,y:R_EXT.r1,c:'#F97316'},
+        {x0:1.14,x1:1.48,y:R_GEN.r2,c:'#00F2A9'},{x0:1.52,x1:1.86,y:R_EXT.r2,c:'#F97316'},
+        {x0:2.14,x1:2.48,y:R_GEN.rl,c:'#00F2A9'},{x0:2.52,x1:2.86,y:R_EXT.rl,c:'#F97316'}
+      ]});
+  }
+}
+
+const OWN={
+  sumCtrl:()=>`<div class="seg"><span>切摘要</span><button type="button" data-sm="ext" class="${sumMode==='ext'?'on':''}">抽取式 (0.222)</button><button type="button" data-sm="gen" class="${sumMode==='gen'?'on':''}">BART 生成 (0.963)</button></div>`,
+  genCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="step">自回归写下一个词 (${genStep}/14)</button><button type="button" data-do="clr">从头解码</button></div>`,
+  ignCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="ign">${useIgn?'关闭 -100（看 40% 稀释）':'开启 -100（100% 有效梯度）'}</button></div>`
+};
+
+const L13=PTV.lesson({
+  n:13,steps:STEPS,exps:EXPS,
+  groups:['encdec','padBar','eras'],base:['encdec'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[1,2,3,4],hi:['loader','model(x)','criterion','backward()'],note:{1:'原文与目标摘要双 tokenizer 编码',2:'BART 双向编码 + 右移解码',3:'CrossEntropy(ignore_index=-100)',4:'反向梯度 100% 落在有效摘要词上'}}),
+  enter(s,{exp}){
+    if(exp==='rougeCmp'){sumMode='ext';genStep=14}
+    else if(exp==='autoReg'){sumMode='gen';genStep=2}
+    else if(exp==='ignoreTrap'){useIgn=false;genStep=14}
+    else if(L13.is(3)){useIgn=false}
+    else{sumMode='gen';useIgn=true;genStep=14}
+  },
+  after(){pulse()}
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.sm){sumMode=t.dataset.sm;L13.refresh(true)}
+  else if(t.id==='bStepGen'||t.dataset.do==='step'){genStep=genStep>=GEN_TOKS.length?1:genStep+1;L13.refresh(true);pulse()}
+  else if(t.dataset.do==='clr'){genStep=1;L13.refresh(true)}
+  else if(t.id==='bIgn'||t.dataset.do==='ign'){useIgn=!useIgn;L13.refresh(true)}
+  else if(t.id==='bPulse'){pulse()}
+});
+L13.start();
+
+/* ---------- 独立 pomo.js 泼墨收束画卷（与上方 nnviz 完全隔离，单独 Canvas & Renderer） ---------- */
+(function initPomoScroll(){
+  const host=$('#pomoStage'),stat=$('#pomoStat');
+  if(!host||!window.THREE)return;
+  let ink=null,inkOn=true,seed=1,free=0.65,started=false;
+  let renderer=null,scene=null,cam=null;
+
+  function buildInkScene(){
+    const aspect=9/16; // Pomo aspect = 高 / 宽
+    renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true});
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+    renderer.setSize(host.clientWidth||800,Math.round((host.clientWidth||800)*aspect),false);
+    renderer.setClearColor(0xF4EFE4,1);
+    host.innerHTML='';host.appendChild(renderer.domElement);
+
+    scene=new THREE.Scene();
+    scene.background=new THREE.Color(0xF4EFE4);
+    cam=new THREE.PerspectiveCamera(32,1/aspect,0.1,80);
+    cam.position.set(0.4,2.1,10.5);
+    cam.lookAt(0,0.8,0);
+
+    const sun=new THREE.DirectionalLight(0xffffff,1.15);sun.position.set(-5,8,6);scene.add(sun);
+    scene.add(new THREE.AmbientLight(0xffffff,0.42));
+
+    const mDark=new THREE.MeshLambertMaterial({color:0x1E2022});
+    const mMid=new THREE.MeshLambertMaterial({color:0x545A60});
+    const mPale=new THREE.MeshLambertMaterial({color:0x9EA4AA});
+
+    // 远山（基础模型群峰，留淡墨层次）
+    const mount1=new THREE.Mesh(new THREE.ConeGeometry(2.8,3.2,7),mPale);
+    mount1.position.set(2.4,0.9,-3.8);mount1.scale.set(1.4,1,0.7);mount1.userData.pomo='pale';scene.add(mount1);
+    const mount2=new THREE.Mesh(new THREE.ConeGeometry(2.2,2.4,6),mMid);
+    mount2.position.set(-2.6,0.5,-3.2);mount2.scale.set(1.3,1,0.8);mount2.userData.pomo='pale';scene.add(mount2);
+
+    // 拱形记忆石桥（象征 24 字节内存跨越到基础模型）
+    const arch=new THREE.Mesh(new THREE.TorusGeometry(2.2,0.28,10,24,Math.PI),mDark);
+    arch.position.set(-0.6,-0.75,0);arch.scale.set(1.35,0.68,1.1);arch.userData.pomo='mass';scene.add(arch);
+
+    // 桥畔一枝曲松/竹（中锋骨线 + 泼墨松针团）
+    const curve=new THREE.CatmullRomCurve3([V3(-3.6,-1.1,-0.3),V3(-3.2,0.4,-0.1),V3(-2.3,1.7,0.1),V3(-1.1,2.2,0.1)]);
+    const trunk=new THREE.Mesh(new THREE.TubeGeometry(curve,20,0.11,8,false),mDark);
+    trunk.userData.pomo='line';scene.add(trunk);
+    [[-2.2,1.95,0.1,.68],[-1.3,2.3,0.15,.55],[-2.9,1.35,-.1,.52]].forEach(([x,y,z,r])=>{
+      const leaf=new THREE.Mesh(new THREE.DodecahedronGeometry(r,1),mDark);
+      leaf.position.set(x,y,z);leaf.scale.set(1.3,0.6,0.9);leaf.userData.pomo='dot';scene.add(leaf);
+    });
+
+    // 坐桥望山小猫剪影（呼应全课橘猫主角，化入浓墨）
+    const cat=new THREE.Group();cat.position.set(0.35,0.88,0.15);cat.userData.pomo='dark';
+    const body=new THREE.Mesh(new THREE.SphereGeometry(0.42,16,12),mDark);body.scale.set(0.95,1.15,0.85);cat.add(body);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(0.32,16,12),mDark);head.position.set(0.12,0.58,0.06);cat.add(head);
+    const e1=new THREE.Mesh(new THREE.ConeGeometry(0.11,0.26,8),mDark);e1.position.set(0.0,0.88,0.14);e1.rotation.z=.22;cat.add(e1);
+    const e2=new THREE.Mesh(new THREE.ConeGeometry(0.11,0.26,8),mDark);e2.position.set(0.24,0.88,-0.02);e2.rotation.z=-.18;cat.add(e2);
+    const tail=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V3(-.3,-.2,0),V3(-.7,.1,.05),V3(-.65,.55,.05)]),12,.06,6,false),mDark);
+    tail.userData.pomo='line';cat.add(tail);
+    scene.add(cat);
+
+    if(window.Pomo){
+      try{
+        ink=new Pomo(THREE,renderer,{width:960,aspect});
+        paintNow();
+        (function loop(){
+          requestAnimationFrame(loop);
+          if(inkOn&&ink){ink.tick();ink.show()}
+          else renderer.render(scene,cam);
+        })();
+        stat.textContent='落墨完成：可拖动工↔写滑块或换笔意重绘';
+        return;
+      }catch(err){console.warn('Pomo fallback:',err)}
+    }
+    renderer.render(scene,cam);
+    stat.textContent='已展示三维素模（当前环境未加载 pomo.js）';
+  }
+
+  function paintNow(){
+    if(!ink)return;
+    ink.paint(scene,cam,{free,dense:0.04,light:0.75,seed,words:'字节成山河 墨落万象生',sign:'PyTorch 工程课',chop:'火炬'});
+    stat.textContent=`正在落墨（free=${free.toFixed(2)}, seed=${seed}）…`;
+    setTimeout(()=>{if(inkOn)stat.textContent=`落墨完成（free=${free.toFixed(2)}, seed=${seed}）`},1800);
+  }
+
+  function startOnce(){if(started)return;started=true;buildInkScene()}
+  if('IntersectionObserver' in window){
+    const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){startOnce();io.disconnect()}},{rootMargin:'120px'});
+    io.observe(host);
+  }else startOnce();
+
+  $('#bInkAgain').addEventListener('click',()=>{startOnce();inkOn=true;seed++;$('#bInkToggle').textContent='看底层三维素模';paintNow()});
+  $('#bInkToggle').addEventListener('click',()=>{
+    startOnce();inkOn=!inkOn;
+    $('#bInkToggle').textContent=inkOn?'看底层三维素模':'切回泼墨水墨画';
+    if(inkOn)paintNow();else stat.textContent='当前显示：独立宣纸场景底层三维素模';
+  });
+  $('#sFree').addEventListener('input',e=>{free=+e.target.value;$('#oFree').textContent=free.toFixed(2);startOnce();inkOn=true;paintNow()});
+})();
+}
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ for x, y in loader:                        # ① 搬数据：原图/句子 → �
 
 完整教学与排课方案见 [docs/plan.md](docs/plan.md)。
 
-## 已完成页面（阶段一 + 阶段二：第 0–8 层全贯通）
+## 已完成页面（阶段一～三：全线 14 层主线 0–13 全部贯通）
 
 | 层 | 页面 | 这一层加了什么 | 对应原专栏 |
 | --- | --- | --- | --- |
@@ -37,6 +37,11 @@ for x, y in loader:                        # ① 搬数据：原图/句子 → �
 | 第 6 层 | [layer6-conv.html](https://wuliubao.github.io/bytes-to-model/layer6-conv.html) | 卷积算子家族：4D 形状与 `same` 约束、DW+PW 深度可分离省 8.4× 算力、空洞卷积感受野、`ConvTranspose2d` | 09、10、19 讲 |
 | 第 7 层 | [layer7-monitor.html](https://wuliubao.github.io/bytes-to-model/layer7-monitor.html) | 训练仪表盘：TensorBoard 离线平滑 vs Visdom 500 轮后期压扁、4 大训练病症盲测、`add_image` CHW/HWC 错位 | 11、15 讲 |
 | 第 8 层 | [layer8-ddp.html](https://wuliubao.github.io/bytes-to-model/layer8-ddp.html) | 一块卡不够用：`.to(device)`、DP 0 号卡 OOM 瓶颈 vs DDP 四进程 `DistributedSampler` + Ring All-Reduce、`NCCL/gloo/MPI` | 16 讲 |
+| 第 9 层 | [layer9-classify.html](https://wuliubao.github.io/bytes-to-model/layer9-classify.html) | 实战一图像分类：VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、`pop('_fc')` 换头微调、10 张海报验证集 P/R 阈值与 badcase 日志 | 08、14、17、18 讲 |
+| 第 10 层 | [layer10-segment.html](https://wuliubao.github.io/bytes-to-model/layer10-segment.html) | 实战二图像分割：UNet 4 座跳跃桥拆桥对比、Soft DiceLoss 与 5% 小前景陷阱、**暗雷三（第 20 讲 `forward()` 现建 `BatchNorm2d` 抓虫）** | 19、20 讲 |
+| 第 11 层 | [layer11-text.html](https://wuliubao.github.io/bytes-to-model/layer11-text.html) | 让文字进张量：`jieba` 分词、词袋失序、NLTK TF-IDF 与“股价像火箭”陷阱、`nn.Embedding` 语义空间与 `8.33 ln N`、`pack_padded` | 21、22、23 讲、答疑 |
+| 第 12 层 | [layer12-lstm-bert.html](https://wuliubao.github.io/bytes-to-model/layer12-lstm-bert.html) | 实战三/四文本分类：双向 LSTM 复现 `('neg', 0.8874)` 与否定翻转 vs 多语言 BERT、**暗雷四上（漏 `attention_mask` 偷走 60% 注意力）**、`AdamW no_decay` | 22、23、24 讲、答疑 |
+| 第 13 层 | [layer13-bart.html](https://wuliubao.github.io/bytes-to-model/layer13-bart.html) | 实战五自动摘要：CNN 新闻 ROUGE-1/2/L、BART 拆开 `pipeline` 到 `generate()`、**暗雷四下（`labels=-100`）**、Scaling Laws + **独立 `pomo` 泼墨画卷收束** | 25 讲、加餐《基础模型》 |
 
 ## 6 套画风与组件库
 
@@ -86,5 +91,10 @@ python ref/layer5.py   # 第5层：DataLoader 洗牌序列、420×224 长海报�
 python ref/layer6.py   # 第6层：第09讲 4×4 same、第10讲 DW+PW 乘加比、空洞感受野、第19讲转置卷积
 python ref/layer7.py   # 第7层：第15讲 500 轮曲线与 Visdom 压扁占比、4 大病症 Train/Val 曲线
 python ref/layer8.py   # 第8层：单卡 / DP / DDP 4 卡显存与 OOM 阈值、星型 vs Ring All-Reduce 通信量
-node tools/verify_parity.mjs   # 全量 JS 语法检查 + 9 层 Python↔JS 逐项对数校验
+python ref/layer9.py   # 第9层：VGG/Inception 算力、EfficientNet B0–B7 缩放、16 张海报验证集 P/R 阈值
+python ref/layer10.py  # 第10层：12×12 抠猫掩码、4 座跳跃桥前后对比、5% 小前景陷阱、暗雷三 BN 注册体检
+python ref/layer11.py  # 第11层：词袋失序、第21讲 NLTK TF-IDF 与“火箭”陷阱、8.33 ln N、pack_padded 占比
+python ref/layer12.py  # 第12层：BiLSTM ('neg',0.8874) 与否定翻转、BERT“苹果”语境、暗雷四上 mask、AdamW no_decay
+python ref/layer13.py  # 第13层：CNN 新闻 ROUGE-1/2/L (LCS) 对比、暗雷四下 labels=-100 梯度权重
+node tools/verify_parity.mjs   # 全量 15 页 JS 语法与安全审计 + 14 层 Python↔JS 逐项对数校验
 ```

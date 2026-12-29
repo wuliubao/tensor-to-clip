@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第10层 实战二：图像分割与 UNet（跳跃桥、Soft DiceLoss 与暗雷三）</title>
+<meta name="description" content="对齐第 19、20 讲：把 U 型编解码器、4 座跳跃连接桥、12×12 像素级抠猫掩码、Soft Dice Loss / mIoU 5% 小前景陷阱，以及原文 Block.forward 现建 BatchNorm2d 暗雷三搬进 3D 舞台。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第10层：实战二 · 图像分割与 UNet（跳跃桥、Soft DiceLoss 与暗雷三）</h1>
+<p>整图分类只输出 1 个标签，图像分割却要给<strong>每一个像素</strong>做分类。这一页把第 19、20 讲的 <strong>UNet（init_features=32）</strong> 搭成一座三维 U 形石桥：拆掉 4 座跳跃桥立刻看见猫耳变糊，亲测 5% 小前景的准确率假象，并揪出原文真实代码里的 <strong>暗雷三：<code>forward()</code> 里现建 <code>BatchNorm2d</code></strong>！</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="分割指标对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#38BDF8"></i>编码器下采样（32→256） · <i style="background:#A78BFA"></i>瓶颈 512 · <i style="background:#00F2A9"></i>解码器上采样 + 4 座跳跃桥 · <i style="background:#EA8A34"></i>赛璐璐原猫 · <i style="background:#F43F5E"></i>暗雷三：未注册 BN 红警</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>Soft Dice Loss</span><output id="rDice">0.0890</output></div>
+      <div class="big"><span>mIoU / 像素准确率</span><output id="rIou">1.0000 / 100.0%</output></div>
+      <div><span>跳跃连接桥</span><output id="rSkip">4 座全开</output></div>
+      <div><span>state_dict 内 BN 层</span><output id="rBN">18 / 18 层（安全）</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="分割场景模式">
+        <span>掩码模式</span>
+        <button type="button" data-sm="skip" class="on">完整 UNet（4 座桥）</button>
+        <button type="button" data-sm="noskip">拆掉跳跃桥（变糊）</button>
+        <button type="button" data-sm="tiny">5% 小前景偷懒陷阱</button>
+      </div>
+      <div class="seg" role="group" aria-label="暗雷三与交互">
+        <span>暗雷三抓虫</span>
+        <button type="button" id="bBnBug">复现原文 forward 现建 BN</button>
+        <button type="button" id="bPulse" class="pri">跑一遍 U 形前向</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 20 讲 UNet (32→512→32) 与 Soft DiceLoss(smooth=1.0)，并标出原稿暗雷三修复前后对照</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="UNet 图像分割与暗雷三修复代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>一键拆掉 4 座跳跃连接桥，亲眼看猫耳和双腿糊掉！</b>没了编码器送来的高分辨率特征拼接（torch.cat dim=1），4× 上采样把 12×12 小猫糊成椭圆：mIoU 从 1.0000 暴跌到 0.6389，Soft Dice Loss 从 0.0890 涨到 0.3314！</span><button type="button" data-try="noSkip">设好这个场景</button></li>
+    <li><span><b>5% 极小前景的准确率骗局：95.14% 准确率却 0.0000 mIoU！</b>144 像素里只有 7 像素是小猫（4.86%），模型全猜背景就能拿 95.14% 像素准确率，但 mIoU=0.0、Dice Loss 高达 0.8792——立刻揭穿偷懒！</span><button type="button" data-try="tinyTrap">设好这个场景</button></li>
+    <li><span><b>暗雷三（专栏第 20 讲原稿真 Bug）：在 Block.forward() 里现建 BatchNorm2d！</b>点开复现：整座 UNet 9 个 Block 共 18 个 BN 层竟然 0 个进入 state_dict，统计量每步清零，上 GPU 直接跨设备崩溃！</span><button type="button" data-try="bnBug">设好这个场景</button></li>
+  </ol>
+  <p class="note">所有 12×12 掩码矩阵、Soft Dice Loss (smooth=1.0)、mIoU 与像素准确率实时计算，与 ref/layer10.py 逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>Labelme → VOC 格式</b><span>第19讲标注坑：label.txt 前两行必须保留 __ignore__ 和 _background_，第 3 行才写自己的类别（如 cat）。</span></div>
+    <div><b>ConvTranspose2d</b><span>回扣第6层转置卷积：kernel_size=2, stride=2 把每级特征图长宽精准翻倍，再与左侧编码特征按通道 cat。</span></div>
+    <div><b>model.state_dict() 体检</b><span>回扣第4层：写完任何自定义 nn.Module，跑一遍 list(model.state_dict().keys()) 就能一眼发现漏注册的层！</span></div>
+    <div><b>编码器-解码器思想</b><span>第13层的 BART 文本摘要同样是“编码器压缩语义 → 解码器逐词还原”，跨模态心法相通。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>把语义分割和实例分割混为一谈</b>语义分割只分“类别”（图里两只猫涂同一个颜色）；实例分割既分类别又分个体（猫 A、猫 B 分开抠，如 Mask R-CNN）。</div>
+    <div><b>用像素准确率（Pixel Accuracy）验收分割模型</b>只要前景占比小（病灶、车道线、远处行人），模型全输出 0 也能轻松 95%+ 准确率；分割必须看 Dice / mIoU！</div>
+    <div><b>在 forward() 里临时 new 任何带参数的层</b>不止 BatchNorm2d，在 forward() 里临时建 Conv2d 或 Linear 都会导致：参数进不了 optimizer、进不了 state_dict、.to(device) 搬不动它们！</div>
+    <div><b>忘记给 1 通道输出加 Sigmoid 就直接算 Soft Dice</b>第20讲 UNet 末尾是 nn.Conv2d(32, 1, 1) + torch.sigmoid，确保输出概率落在 (0, 1) 才能与 0/1 掩码算交并比。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pleintoon--v1.1.0/plugins/pleintoon/skills/pleintoon-render-style/assets/pleintoon/pleintoon.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer10.py 逐位一致的 12×12 掩码与指标 ---------- */
+const GT_CAT=[
+  [0,0,0,0,0,0,0,0,0,0,0,0],[0,0,1,0,0,0,0,0,0,1,0,0],[0,0,1,1,0,0,0,0,1,1,0,0],[0,0,1,1,1,1,1,1,1,1,0,0],
+  [0,0,1,1,1,1,1,1,1,1,0,0],[0,0,1,1,1,1,1,1,1,1,0,0],[0,0,0,1,1,1,1,1,1,0,0,0],[0,0,0,1,1,1,1,1,1,0,0,0],
+  [0,0,0,1,1,1,1,1,1,0,0,0],[0,0,0,1,1,0,0,1,1,0,0,0],[0,0,0,1,1,0,0,1,1,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0]
+];
+const PRED_SKIP=[
+  [0.02,0.03,0.12,0.05,0.02,0.02,0.02,0.02,0.05,0.12,0.03,0.02],[0.03,0.15,0.88,0.18,0.04,0.03,0.03,0.04,0.18,0.86,0.15,0.03],
+  [0.03,0.16,0.92,0.91,0.16,0.06,0.06,0.16,0.90,0.91,0.14,0.03],[0.04,0.18,0.95,0.97,0.96,0.95,0.95,0.96,0.96,0.94,0.16,0.04],
+  [0.04,0.14,0.94,0.98,0.99,0.98,0.98,0.99,0.98,0.93,0.14,0.04],[0.03,0.12,0.90,0.97,0.98,0.99,0.99,0.98,0.97,0.89,0.12,0.03],
+  [0.02,0.08,0.22,0.94,0.97,0.98,0.98,0.97,0.94,0.20,0.08,0.02],[0.02,0.05,0.14,0.93,0.97,0.98,0.98,0.97,0.92,0.14,0.05,0.02],
+  [0.02,0.05,0.12,0.91,0.95,0.96,0.96,0.95,0.90,0.12,0.05,0.02],[0.02,0.04,0.10,0.87,0.89,0.24,0.24,0.88,0.86,0.10,0.04,0.02],
+  [0.02,0.03,0.08,0.84,0.86,0.15,0.15,0.85,0.82,0.08,0.03,0.02],[0.01,0.02,0.04,0.16,0.14,0.04,0.04,0.14,0.15,0.04,0.02,0.01]
+];
+const PRED_NOSKIP=[
+  [0.02,0.04,0.08,0.12,0.16,0.20,0.20,0.16,0.12,0.08,0.04,0.02],[0.04,0.09,0.20,0.32,0.40,0.44,0.44,0.40,0.32,0.20,0.09,0.04],
+  [0.08,0.20,0.38,0.52,0.62,0.68,0.68,0.62,0.52,0.38,0.20,0.08],[0.14,0.38,0.58,0.74,0.82,0.86,0.86,0.82,0.74,0.58,0.38,0.14],
+  [0.18,0.54,0.72,0.84,0.90,0.92,0.92,0.90,0.84,0.72,0.54,0.18],[0.18,0.56,0.74,0.86,0.91,0.93,0.93,0.91,0.86,0.74,0.56,0.18],
+  [0.14,0.52,0.68,0.82,0.88,0.90,0.90,0.88,0.82,0.68,0.52,0.14],[0.10,0.36,0.56,0.72,0.80,0.84,0.84,0.80,0.72,0.56,0.36,0.10],
+  [0.06,0.22,0.40,0.56,0.66,0.70,0.70,0.66,0.56,0.40,0.22,0.06],[0.04,0.12,0.24,0.38,0.52,0.58,0.58,0.52,0.38,0.24,0.12,0.04],
+  [0.02,0.06,0.12,0.20,0.28,0.32,0.32,0.28,0.20,0.12,0.06,0.02],[0.01,0.03,0.05,0.08,0.12,0.14,0.14,0.12,0.08,0.05,0.03,0.01]
+];
+const GT_TINY=[...Array(12)].map((_,r)=>[...Array(12)].map((__,c)=>((r>=5&&r<=6&&c>=5&&c<=7)||(r===7&&c===6))?1:0));
+const PRED_ALLBG=[...Array(12)].map(()=>Array(12).fill(0.01));
+
+function evalSeg(gt,prob,th=0.5,smooth=1.0){
+  let is=0,sp=0,sg=0,ih=0,uh=0,ok=0,tot=0;
+  for(let r=0;r<12;r++)for(let c=0;c<12;c++){
+    const g=gt[r][c],p=prob[r][c],ph=p>=th?1:0;
+    is+=g*p;sp+=p;sg+=g;
+    if(ph===1&&g===1)ih++;if(ph===1||g===1)uh++;if(ph===g)ok++;tot++;
+  }
+  const sd=(2*is+smooth)/(sp+sg+smooth);
+  return {softDice:+sd.toFixed(4),softLoss:+(1-sd).toFixed(4),miou:uh?+(ih/uh).toFixed(4):0,acc:+(ok/tot).toFixed(4),ih,uh};
+}
+function curData(){
+  if(segMode==='skip')return {gt:GT_CAT,pr:PRED_SKIP,res:evalSeg(GT_CAT,PRED_SKIP)};
+  if(segMode==='noskip')return {gt:GT_CAT,pr:PRED_NOSKIP,res:evalSeg(GT_CAT,PRED_NOSKIP)};
+  return {gt:GT_TINY,pr:PRED_ALLBG,res:evalSeg(GT_TINY,PRED_ALLBG)};
+}
+
+/* ---------- 状态 ---------- */
+let segMode='skip',bnBug=false;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['hero','unet','skips','masks'],code:['u0','u1','loss0'],inset:'cmp',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'左起是待抠图的赛璐璐小猫，中间是 3D 化的 UNet（编码器下探 32→64→128→256，底部瓶颈 512，解码器上采样回 32，四座青绿跳跃桥横跨 U 形峡谷），最右是 12×12 真实掩码 GT 与预测概率热图。',
+ f:()=>{const r=curData().res;return [
+   `\\text{Soft Dice Loss} = 1 - \\frac{2\\sum p_i g_i + 1}{\\sum p_i + \\sum g_i + 1} = ${live(r.softLoss.toFixed(4))}`,
+   {say:`当前 mIoU = <b>${r.miou.toFixed(4)}</b> · 像素准确率 = <b>${(r.acc*100).toFixed(2)}%</b>`}
+ ]},
+ fw:'图像分割是 CV 工程里极有代表性的密集预测任务，UNet 的对称跳连至今仍是扩散模型主干！'},
+
+{t:'语义 vs 实例分割与 Labelme→VOC 标注避坑',on:['hero','masks'],code:['u0'],inset:'cmp',
+ cam:()=>PTV.fit(S,[B.hero,B.masks],PTV.dir(.05,.24,1)),
+ d:'图像分类整图只给 1 个标签；语义分割则给 12×12 甚至 512×512 里的每个像素打 0（背景）/ 1（猫）标签。第 19 讲用 Labelme 标注转 VOC 格式时有条铁律：label.txt 前两行必须保留 __ignore__ 和 _background_，第 3 行才写 cat！',
+ f:()=>['\\text{输入}: (B, 3, H, W)\\ \\longrightarrow\\ \\text{输出掩码}: (B, 1, H, W) \\in (0, 1)',{say:'每像素过 sigmoid 输出前景概率，≥ 0.5 判为前景猫'}],
+ fw:'准备好像素级掩码后，网络输出必须保持与原图同尺寸——这就引出了 U 型编解码器。'},
+
+{t:'UNet 四座跳跃连接桥：拆桥立刻变糊！',on:['unet','skips','masks'],code:['u0','u1'],own:'skipCtrl',inset:'cmp',
+ cam:()=>PTV.fit(S,[B.unet,B.masks],PTV.dir(.04,.26,1)),
+ d:'编码器 4 次 MaxPool 下采样浓缩了“这是猫”的全局语义，却丢掉了猫耳尖、腿缝等精细轮廓。解码器每升一级用 ConvTranspose2d(2,2) 放大，再走青绿跳跃桥 torch.cat((up, enc), dim=1) 把左侧原汁原味的高清细节接回来！点按钮拆掉 4 座桥，右边猫耳立刻糊成一团！',
+ f:()=>{const r=curData().res;return [
+   '\\text{Decoder}_k = \\text{Block}(\\text{cat}([\\text{Up}(\\text{in}),\\ \\text{Encoder}_k],\\ \\text{dim}=1))',
+   {say:segMode==='skip'?'<b>4 座桥全开：</b>mIoU = <b>1.0000</b>，Soft Dice Loss = <b>0.0890</b>，猫耳双腿分毫毕现！':'<b style="color:#FDA4AF">拆桥后：</b>mIoU 暴跌到 <b>0.6389</b>，Soft Dice Loss 飙升到 <b>0.3314</b>！'}
+ ]},
+ fw:'通道拼接 dim=1 用的就是第 2 层的 torch.cat，而上采样用的就是第 6 层的 ConvTranspose2d！'},
+
+{t:'Soft Dice Loss 与 5% 小前景准确率陷阱',on:['masks'],code:['loss0'],own:'maskCtrl',inset:'cmp',
+ cam:()=>PTV.fit(S,[B.masks],PTV.dir(.03,.24,1)),
+ d:'为什么第 20 讲不直接用像素准确率或普通 CE？切到「5% 小前景偷懒陷阱」：144 像素里只有 7 像素是小猫（4.86%），模型偷懒全猜背景就能刷出 95.14% 像素准确率！而 Soft Dice Loss 直接飙到 0.8792、mIoU = 0.0000，当场戳穿偷懒！',
+ f:()=>{const r=curData().res;return [
+   `\\text{mIoU} = \\frac{|P\\cap G|}{|P\\cup G|} = \\frac{${r.ih}}{${r.uh}} = ${live(r.miou.toFixed(4))}`,
+   {say:`Soft Dice Loss = <b>${r.softLoss.toFixed(4)}</b> · 像素准确率 = <b>${(r.acc*100).toFixed(2)}%</b>`}
+ ]},
+ fw:'工业医学影像（肿瘤占比 <2%）和缺陷检测里，Dice Loss + BCE 组合是标配。'},
+
+{t:'暗雷三：揪出第 20 讲原稿 Block.forward 现建 BatchNorm2d！',on:['unet','skips'],code:['bnBug0','bnFix0'],own:'bnCtrl',inset:'bn',
+ cam:()=>PTV.fit(S,[B.unet],PTV.dir(.06,.26,1)),
+ d:'这是方远专栏第 20 讲原稿里真实藏着的一颗隐蔽大雷：Block 的 forward() 里直接写了 nn.BatchNorm2d(self.features)(out)！每前向一次就现建一个崭新的 CPU BN 层——整座 UNet 的 18 个 BN 层全都不在 state_dict 里，running_mean 永远归零，一上 GPU 直接跨设备炸掉！',
+ f:()=>[
+   bnBug?'\\text{state\\_dict 中 BN 层}:\\ \\textcolor{#F43F5E}{0\\ /\\ 18}\\ (\\text{0 张量，GPU 必崩!})':'\\text{state\\_dict 中 BN 层}:\\ \\textcolor{#00F2A9}{18\\ /\\ 18}\\ (\\text{90 个参数与统计张量全部入册})',
+   {say:bnBug?'<b style="color:#FDA4AF">致命后果：</b>BN 权重不更新、eval() 统计量全丢、.to("cuda") 搬不动它！':'<b>正确写法：</b>在 Block.__init__ 里注册 self.bn1 和 self.bn2！'}
+ ],
+ fw:'CV 两大实战（分类 + 分割）全部收官！从第 11 层起，我们跨入 NLP 文本实战三大关。'}
+];
+
+const EXPS={
+noSkip:{t:'拆掉 4 座跳跃桥：mIoU 从 1.0000 暴跌到 0.6389',no:1,step:2,on:['unet','skips','masks'],code:['u0','u1'],own:'skipCtrl',inset:'cmp',
+ cam:()=>PTV.fit(S,[B.unet,B.masks],PTV.dir(.04,.26,1)),
+ d:'已把 4 座青绿跳跃桥拆除：低分辨率瓶颈硬放大后，右边 12×12 预测掩码的猫耳和两条腿彻底糊成一团椭圆，Soft Dice Loss 暴涨 3.7 倍（0.0890 → 0.3314）！再点「恢复 4 座桥」秒变高清。',
+ f:()=>{const r=curData().res;return [{say:`当前 Soft Dice Loss = <b>${r.softLoss.toFixed(4)}</b> · mIoU = <b>${r.miou.toFixed(4)}</b>`}]},
+ fw:'没有跳跃连接的 FCN 粗略上采样就是这样糊掉边界的——UNet 的精髓就在这 4 座桥！'},
+
+tinyTrap:{t:'5% 小前景陷阱：95.14% 准确率竟是 0.0000 mIoU！',no:2,step:3,on:['masks'],code:['loss0'],own:'maskCtrl',inset:'cmp',
+ cam:()=>PTV.fit(S,[B.masks],PTV.dir(.03,.24,1)),
+ d:'已切到 7/144（4.86%）极小猫前景，模型全部输出 0.01（偷懒全猜背景）：像素准确率高达 95.14%，但右侧预测图一片空白，mIoU = 0.0000、Soft Dice Loss = 0.8792 立刻亮红灯！',
+ f:()=>{const r=curData().res;return [{say:`Pixel Acc = <b>${(r.acc*100).toFixed(2)}%</b>（假繁荣） vs mIoU = <b style="color:#FDA4AF">${r.miou.toFixed(4)}</b> · Dice Loss = <b>${r.softLoss.toFixed(4)}</b>`}]},
+ fw:'正负像素悬殊时，永远别只盯着准确率看。'},
+
+bnBug:{t:'暗雷三：第 20 讲 forward() 现建 BatchNorm2d 抓虫现场',no:3,step:4,on:['unet','skips'],code:['bnBug0','bnFix0'],own:'bnCtrl',inset:'bn',
+ cam:()=>PTV.fit(S,[B.unet],PTV.dir(.06,.26,1)),
+ d:'已开启暗雷三：看 3D U 型桥上 9 个 Block 的 18 颗 BN 指示灯全部变红报警！因为 BN 是在 forward() 里临时 new 的，model.state_dict() 里一个 BN 张量都没有（0/90），一跑 model.cuda() 立刻报跨设备 RuntimeError！',
+ f:()=>[{say:bnBug?'<b style="color:#FDA4AF">已触发暗雷三：</b>0/18 个 BN 注册，GPU 崩溃！点按钮移回 __init__() 修复！':'<b>已修复：</b>18/18 个 BN 全部注册进 state_dict (90 个张量)，GPU 完全安全！'}],
+ fw:'这是回扣第 4 层 nn.Module 注册机制最经典的一记真实专栏抓虫案例。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('u0','class UNet(nn.Module):  # init_features = 32 → 64 → 128 → 256 → 512');
+  add('u1',segMode==='skip'?'dec4 = self.dec4(torch.cat((self.up4(bn), enc4), dim=1))':'dec4 = self.dec4(self.up4(bn))  # 拆掉跳跃桥！',segMode==='skip'?'# 4座桥全开 → mIoU=1.0000':'# 缺高分辨率边界 → mIoU=0.6389',1);
+  const r=curData().res;
+  add('loss0','dsc = (2. * (y_pred * y_true).sum() + 1.0) / (y_pred.sum() + y_true.sum() + 1.0)',`# Soft DiceLoss = ${r.softLoss.toFixed(4)}, mIoU = ${r.miou.toFixed(4)}`,1);
+  if(bnBug){
+    add('bnBug0','# [暗雷三 · 原稿Bug] 在 Block.forward() 里现建 BN：','# 0/18 个 BN 进 state_dict！',1);
+    add('bnBug0','out = nn.BatchNorm2d(num_features=self.features)(out)','# GPU 运行报 cuda:0 vs cpu 崩溃！',1);
+  }else{
+    add('bnFix0','# [修复] 在 Block.__init__() 里提前注册所有层：','# 18/18 个 BN (90 张量) 全部入册',1);
+    add('bnFix0','self.bn1 = nn.BatchNorm2d(features); self.bn2 = nn.BatchNorm2d(features)','# model.to("cuda") 一并搬运！',1);
+  }
+  return L;
+}
+
+/* ---------- 赛璐璐小猫 ---------- */
+function buildCat(S){
+  let toonOk=false;
+  if(window.PT){
+    try{
+      PT.init(S.renderer);
+      PT.air({sun:[-6,7,4],ambUp:[.72,.74,.92],ambDown:[.56,.58,.78],rim:'#ffe8cc'});
+      PT.uniforms.uRimK.value=.35;
+      const no=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);no.needsUpdate=true;
+      PT.uniforms.uShadowA.value=PT.uniforms.uShadowB.value=no;
+      S.onFrame(t=>{PT.uniforms.uTime.value=t;PT.uniforms.uPx.value=S.renderer.getPixelRatio()});
+      toonOk=true;
+    }catch(_){}
+  }
+  const mat=(hex,flat)=>toonOk?PT.toon(hex,{flat:!!flat,rim:.9,stroke:1.1}):new THREE.MeshLambertMaterial({color:hex});
+  const g=new THREE.Group();g.position.set(-5.6,-.6,0);
+  const fur=mat('#EA8A34'),belly=mat('#F6E8CD'),eye=mat('#16181E',true);
+  const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,rz=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.z=rz;g.add(o)};
+  add(new THREE.SphereGeometry(.46,20,14),fur,0,.55,0,.95,1.08,.85);
+  add(new THREE.SphereGeometry(.34,16,12),belly,0,.48,.22,.82,.92,.65);
+  add(new THREE.SphereGeometry(.38,20,14),fur,0,1.2,.08,1.04,.96,.95);
+  add(new THREE.ConeGeometry(.15,.32,12),fur,-.25,1.58,.05,1,1,1,.25);
+  add(new THREE.ConeGeometry(.15,.32,12),fur,.25,1.58,.05,1,1,1,-.25);
+  add(new THREE.SphereGeometry(.055,10,8),eye,-.14,1.25,.42);
+  add(new THREE.SphereGeometry(.055,10,8),eye,.14,1.25,.42);
+  S.add('hero',g);
+  MV.island(S,{group:'hero',x:-5.6,y:-.7,z:0,w:2.0,d:2.0});
+  S.label('原图小猫<br><span>(3, H, W)</span>',[-5.6,1.9,0],{group:'hero',cls:'ac'});
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.8,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+  buildCat(S);
+
+  // U 形编解码塔：4 个编码块（左列从高到低）+ 底部瓶颈 512 + 4 个解码块（右列从低到高）
+  MV.island(S,{group:'unet',x:-1.1,y:-1.25,z:0,w:5.6,d:2.5});
+  const encPos=[[-3.1,1.65],[-2.5,.95],[-1.9,.25],[-1.3,-.45]];
+  const decPos=[[0.9,1.65],[0.3,.95],[-.3,.25],[-.9,-.45]]; // 0=顶层32, 3=底层256
+  const chs=[32,64,128,256];
+  E.bnDots=[];
+  const mkBlock=(pos,ch,col,tag)=>{
+    const w=.48+Math.log2(ch/16)*.12;
+    const h=.52;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,.72),new THREE.MeshLambertMaterial({color:col}));
+    m.position.set(pos[0],pos[1],0);
+    S.add('unet',m);
+    // 每个 Block 顶上 2 颗 BN 状态指示灯（9 Blocks × 2 = 18 个 BN 层）
+    for(const dx of [-.14,.14]){
+      const dot=new THREE.Mesh(new THREE.SphereGeometry(.075,12,10),new THREE.MeshBasicMaterial({color:0x00F2A9}));
+      dot.position.set(pos[0]+dx,pos[1]+h/2+.12,.22);
+      S.add('unet',dot);E.bnDots.push(dot);
+    }
+    S.label(`${tag}<br><span>${ch}ch</span>`,[pos[0],pos[1]-.42,.42],{group:'unet',cls:'sm',minPPU:28});
+  };
+  encPos.forEach((p,i)=>mkBlock(p,chs[i],0x38BDF8,`enc${i+1}`));
+  mkBlock([-1.1,-1.05],512,0xA78BFA,'bottleneck');
+  decPos.forEach((p,i)=>mkBlock(p,chs[i],0x00F2A9,`dec${i+1}`));
+  E.unetTitle=S.label('<b>UNet 编解码器</b> · 18 层 BN 全部注册',[-1.1,2.45,0],{group:'unet',cls:'ok'});
+
+  // 4 座跳跃连接桥（可整体拆/装）
+  E.skipTubes=[];E.skipCages=[];
+  for(let i=0;i<4;i++){
+    const a=encPos[i],b=decPos[i];
+    const tb=PTV.tube(S,'skips',[V3(a[0]+.3,a[1],0),V3((a[0]+b[0])/2,a[1]+.24,0),V3(b[0]-.3,b[1],0)],0x00F2A9,.88,.032);
+    tb.tube.userData.nvManual=true;tb.cone.userData.nvManual=true;
+    E.skipTubes.push(tb);
+  }
+  E.skipLb=S.label('4 座跳跃连接桥 (torch.cat dim=1)',[-1.1,2.08,0],{group:'skips',cls:'ac'});
+
+  // 右侧：两块 12×12 像素掩码板（上：真实 GT；下/右：预测概率）
+  MV.island(S,{group:'masks',x:4.65,y:-1.0,z:0,w:5.2,d:2.2});
+  const mkGrid=(cx,cy)=>{
+    const im=new THREE.InstancedMesh(new THREE.BoxGeometry(.16,.16,.14),new THREE.MeshLambertMaterial({color:0xffffff}),144);
+    im.frustumCulled=false;
+    const M=new THREE.Matrix4(),tc=new THREE.Color();
+    for(let r=0;r<12;r++)for(let c=0;c<12;c++){
+      M.makeTranslation(cx+(c-5.5)*.18,cy+(5.5-r)*.18,.1);
+      im.setMatrixAt(r*12+c,M);im.setColorAt(r*12+c,tc.set(0x1E293B));
+    }
+    im.instanceMatrix.needsUpdate=true;im.instanceColor.needsUpdate=true;
+    S.add('masks',im);return im;
+  };
+  E.gtGrid=mkGrid(3.45,.85);
+  E.prGrid=mkGrid(5.85,.85);
+  E.gtLb=S.label('真实掩码 GT (12×12)',[3.45,2.22,.1],{group:'masks',cls:'sm'});
+  E.prLb=S.label('UNet 预测掩码',[5.85,2.22,.1],{group:'masks',cls:'ok'});
+
+  B.hero=PTV.b3(-6.8,-4.3,-1.2,2.2,-1.1,1.1);
+  B.unet=PTV.b3(-4.0,1.9,-1.5,2.7,-1.3,1.3);
+  B.masks=PTV.b3(2.1,7.3,-1.2,2.5,-1.2,1.2);
+  B.all=PTV.b3(-6.8,7.3,-1.5,2.7,-1.3,1.3);
+  S.box('all',{x:.3,y:.5,w:14.6,h:4.6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  const path=[V3(-3.1,1.65,0),V3(-2.5,.95,0),V3(-1.9,.25,0),V3(-1.3,-.45,0),V3(-1.1,-1.05,0),V3(-.9,-.45,0),V3(-.3,.25,0),V3(.3,.95,0),V3(.9,1.65,0)];
+  for(let i=0;i<path.length-1;i++)S.spark(path[i],path[i+1],{delay:i*.1,color:i<4?S.C.fwd:S.C.res,dur:.35});
+  if(segMode!=='noskip'){
+    E.skipTubes.forEach((tb,i)=>S.spark(tb.curve.getPoint(0),tb.curve.getPoint(1),{delay:.15+i*.12,color:S.C.acc,dur:.55}));
+  }
+}
+
+function draw(){
+  if(!S)return;
+  const {gt,pr,res}=curData();
+  const showSkips=segMode!=='noskip';
+  E.skipTubes.forEach(tb=>{tb.tube.visible=showSkips;tb.cone.visible=showSkips});
+  E.skipLb.el.innerHTML=showSkips?'<b>4 座跳跃连接桥</b> (torch.cat dim=1)':'<b style="color:#FDA4AF">4 座跳跃桥已拆除！</b>';
+
+  // 18 颗 BN 指示灯（绿=注册进 state_dict，红=暗雷三未注册）
+  E.bnDots.forEach(d=>d.material.color.setHex(bnBug?0xF43F5E:0x00F2A9));
+  E.unetTitle.el.innerHTML=bnBug?'<b style="color:#FDA4AF">暗雷三警报：0 / 18 BN 入册 (GPU 崩溃!)</b>':'<b>UNet 编解码器</b> · 18 / 18 层 BN 全部注册';
+  E.unetTitle.el.className='lb '+(bnBug?'err':'ok');
+
+  // 更新两张 12×12 像素板
+  const tc=new THREE.Color();
+  for(let r=0;r<12;r++)for(let c=0;c<12;c++){
+    const idx=r*12+c,g=gt[r][c],p=pr[r][c];
+    tc.setHex(g?0x38BDF8:0x132033);E.gtGrid.setColorAt(idx,tc);
+    if(p>=0.5){
+      // 命中 GT=薄荷绿，多涂背景(FP)=琥珀橙
+      tc.setHex(g?0x00F2A9:0xF97316);
+    }else{
+      // 漏涂前景(FN)=红，正确背景=深灰蓝按概率微亮
+      tc.setHex(g?0xF43F5E:0x132033);
+      if(!g)tc.lerp(new THREE.Color(0x38BDF8),p*.7);
+    }
+    E.prGrid.setColorAt(idx,tc);
+  }
+  E.gtGrid.instanceColor.needsUpdate=true;E.prGrid.instanceColor.needsUpdate=true;
+  E.gtLb.el.textContent=segMode==='tiny'?'极小前景 GT (仅 7/144 像素)':'真实猫掩码 GT (56/144 像素)';
+  E.prLb.el.innerHTML=`预测掩码 · <b>mIoU ${res.miou.toFixed(4)}</b>`;
+  E.prLb.el.className='lb '+(res.miou>0.85?'ok':'err');
+}
+
+function ui(){
+  const {res}=curData();
+  $('#rDice').textContent=res.softLoss.toFixed(4);
+  $('#rIou').textContent=`${res.miou.toFixed(4)} / ${(res.acc*100).toFixed(2)}%`;
+  $('#rSkip').textContent=segMode==='noskip'?'已拆除（变糊）':'4 座全开';
+  $('#rBN').textContent=bnBug?'0 / 18 层（暗雷三！）':'18 / 18 层（安全）';
+  $$('[data-sm]').forEach(b=>b.classList.toggle('on',b.dataset.sm===segMode));
+  $('#bBnBug').classList.toggle('on',bnBug);
+  $('#bBnBug').textContent=bnBug?'修复：把 BN 移回 __init__':'复现原文 forward 现建 BN';
+  $('#errBox').hidden=!bnBug;
+  if(bnBug)$('#errBox').textContent='RuntimeError: Expected all tensors to be on the same device, but found cuda:0 and cpu!（暗雷三：Block.forward() 现建的 BatchNorm2d 留在 CPU，且 0/18 层进入 state_dict）';
+  $('#status').innerHTML=segMode==='skip'
+    ?'<b>完整 UNet：</b>4 座跳跃桥把边缘细节送回解码器，猫耳和双腿 56 像素 100% 精准重合！'
+    :segMode==='noskip'
+      ?'<b>拆桥对比：</b>只靠底层 512 瓶颈硬放大，10 像素漏检 + 16 像素溢出，mIoU 跌至 0.6389！'
+      :'<b>5% 小前景陷阱：</b>全猜背景居然拿 95.14% 像素准确率，但 mIoU=0.0000、Dice Loss=0.8792 立刻揭穿！';
+}
+
+function inset(k,svg,txt){
+  if(k==='bn'){
+    txt.innerHTML=`state_dict 注册的 BN 张量数（<b style="color:#00F2A9">90</b> vs <b style="color:#F43F5E">0</b>）`;
+    PTV.chart(svg,{x:[0,2],y:[0,100],l:30,xt:[[.5,'__init__修复'],[1.5,'forward原稿Bug']],yt:[0,45,90],grid:1,
+      bars:[{x0:.22,x1:.78,y:90,c:'#00F2A9'},{x0:1.22,x1:1.78,y:2,c:'#F43F5E'}]});
+    return;
+  }
+  const r1=evalSeg(GT_CAT,PRED_SKIP),r2=evalSeg(GT_CAT,PRED_NOSKIP),r3=evalSeg(GT_TINY,PRED_ALLBG);
+  txt.innerHTML=`mIoU（<b style="color:#00F2A9">绿</b>）vs 像素准确率（<b style="color:#38BDF8">蓝</b>）`;
+  PTV.chart(svg,{x:[0,3],y:[0,1.1],l:30,xt:[[.5,'完整UNet'],[1.5,'拆跳跃桥'],[2.5,'5%全背景']],yt:[0,.5,1],grid:1,
+    bars:[
+      {x0:.14,x1:.48,y:r1.miou,c:'#00F2A9'},{x0:.52,x1:.86,y:r1.acc,c:'#38BDF8'},
+      {x0:1.14,x1:1.48,y:r2.miou,c:'#F97316'},{x0:1.52,x1:1.86,y:r2.acc,c:'#38BDF8'},
+      {x0:2.14,x1:2.48,y:Math.max(.02,r3.miou),c:'#F43F5E'},{x0:2.52,x1:2.86,y:r3.acc,c:'#38BDF8'}
+    ]});
+}
+
+const OWN={
+  skipCtrl:()=>`<div class="btns"><button type="button" class="${segMode==='skip'?'pri':''}" data-sm="skip">完整 UNet（4 座桥）</button><button type="button" class="${segMode==='noskip'?'pri':''}" data-sm="noskip">拆掉 4 座桥</button></div>`,
+  maskCtrl:()=>`<div class="seg"><span>场景</span>${[['skip','完整猫'],['noskip','拆桥糊'],['tiny','5%小前景全背景']].map(([k,s])=>`<button type="button" data-sm="${k}" class="${segMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  bnCtrl:()=>`<div class="btns"><button type="button" class="pri" data-do="bn">${bnBug?'把 BN 移回 __init__() 修复':'复现原稿 forward() 现建 BN'}</button></div>`
+};
+
+const L10=PTV.lesson({
+  n:10,steps:STEPS,exps:EXPS,
+  groups:['hero','unet','skips','masks'],base:['unet','masks'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[2,3,4],hi:['model(x)','criterion','backward()'],note:{2:'UNet 编码-跳连-解码输出 (B,1,H,W)',3:'Soft DiceLoss(smooth=1.0)',4:'BN 必须在 __init__ 注册才能跟进反向与 GPU'}}),
+  enter(s,{exp}){
+    bnBug=false;
+    if(exp==='noSkip'){segMode='noskip'}
+    else if(exp==='tinyTrap'){segMode='tiny'}
+    else if(exp==='bnBug'){segMode='skip';bnBug=true}
+    else if(L10.is(3)){segMode='tiny'}
+    else if(L10.is(4)){segMode='skip';bnBug=true}
+    else{segMode='skip'}
+  },
+  after(){pulse()}
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.sm){segMode=t.dataset.sm;L10.refresh(true);pulse()}
+  else if(t.id==='bBnBug'||t.dataset.do==='bn'){bnBug=!bnBug;L10.refresh(true)}
+  else if(t.id==='bPulse'){pulse()}
+});
+L10.start();
+}
+</script>
+</body>
+</html>
