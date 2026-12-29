@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第0层 一块内存</title>
+<meta name="description" content="同样 24 个字节，怎么既能当小数又能换形状、沿着轴压扁？从底层一维连续内存 Storage 讲清 dtype 字节错位、C/F 顺序变形、axis 坍缩和 torch.tensor vs Tensor。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第0层：一块内存</h1>
+<p>计算机里从来没有“二维矩阵”或“三维张量”，只有一条从头排到尾的一维连续字节（Storage）。改形状、改类型、沿着轴求和，都是在给同一段内存换读法。这一页把 NumPy 和 Tensor 最底层的内存真相摊开来看。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="字节与形状对照图"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#3b9b4a"></i>代码雨：底层连续字节流 · <i style="background:#5FE3FF"></i>线框：逻辑形状外壳（不搬内存） · <i style="background:var(--pos)"></i>正数 <i style="background:var(--neg)"></i>负数/异常乱码 · <i style="background:var(--acc)"></i>当前聚焦元素或结果</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>逻辑形状 shape</span><output id="rShape">(2, 3)</output></div>
+      <div><span>数据类型 dtype</span><output id="rDtype">int64</output></div>
+      <div class="big"><span>元素数 / 字节</span><output id="rBytes">6 / 48 B</output></div>
+      <div><span>读取顺序 / 轴</span><output id="rMode">order='C'</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="变形方式">
+        <span>形状与顺序</span>
+        <button type="button" data-sh="2x3c">C (2,3)</button>
+        <button type="button" data-sh="3x2c">C (3,2)</button>
+        <button type="button" data-sh="3x2f">F (3,2)</button>
+      </div>
+      <div class="seg" role="group" aria-label="数据类型转换">
+        <span>改 dtype</span>
+        <button type="button" data-dt="f64">float64 原样</button>
+        <button type="button" data-dt="astype">.astype('int32')</button>
+        <button type="button" data-dt="raw">.dtype = 'int32'（坑）</button>
+      </div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="沿轴聚合">
+        <span>沿轴压扁</span>
+        <button type="button" data-ax="0">axis = 0</button>
+        <button type="button" data-ax="1">axis = 1</button>
+        <button type="button" data-ax="2" id="bAx2">axis = 2</button>
+      </div>
+      <div class="seg" role="group" aria-label="聚合函数与重置">
+        <span>聚合方式</span>
+        <button type="button" data-agg="sum">sum</button>
+        <button type="button" data-agg="mean">mean</button>
+        <button type="button" id="bReset">复位本步</button>
+      </div>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>最上面常驻「1 块内存 + 5 行心跳」，绿色是这一层动到的零件。下面 Python 与 ref/layer0.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="内存布局与轴聚合的 Python 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>直接改 .dtype 字节惨案（第 02 讲真坑）</b>把 (2, 2) 的 float64 直接设成 arr.dtype = 'int32'，32 个字节被硬切一半变成 (2, 4) 乱码 [0, 1072693248, ...]；对比 .astype('int32') 才安全。</span><button type="button" data-try="dtypeBug">设好这个场景</button></li>
+    <li><span><b>C 顺序 vs F 顺序变形</b>同样 6 个数从 (2, 3) 变 (3, 2)，'C' 按行连续填出 [[0,1],[2,3],[4,5]]，'F' 按列竖着读出 [[0,4],[3,2],[1,5]]，看连线如何在同一条内存里跳步。</span><button type="button" data-try="orderCF">设好这个场景</button></li>
+    <li><span><b>torch.tensor([1,2]) 还是 Tensor([1,2])（第 04 讲思考题）</b>同样塞进整数列表，小写是 int64（16 字节，可做索引），大写是 float32（8 字节，拿去做索引立刻报错）。</span><button type="button" data-try="tensorCase">设好这个场景</button></li>
+  </ol>
+  <p class="note">本页所有字节重解释都直接由浏览器的 Float64Array / Int32Array 实算，与 ref/layer0.py 及方远专栏第 02 讲输出逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>Storage 一维内存</b><span>第1层讲 permute 之后为什么 view 报错——底层内存没搬，只是步长卡片乱了。</span></div>
+    <div><b>dtype 与字节数</b><span>第3层只有浮点张量才能设 requires_grad=True；第11层 Embedding 的索引必须是 int64（torch.tensor）。</span></div>
+    <div><b>axis / dim 坍缩</b><span>第2层 argmax(axis=2) 一行算出分割掩码；第9层 Softmax(dim=1) 沿着类别轴把分数变概率。</span></div>
+    <div><b>shape 契约</b><span>第6层 Conv2d 严格要求 4D (N, C, H, W)，少一维立刻报错。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>千万别直接写 arr.dtype = 'int32'</b>这不会做数值转换，只是把原来每个 8 字节的浮点比特串硬当成两个 4 字节整数读出来，形状还会翻倍成乱码。类型转换一律用 arr.astype('int32')。</div>
+    <div><b>axis=0 不是“保留第 0 维”</b>恰恰相反，聚合函数里的 axis=k 是“沿着第 k 维把第 k 维压扁吃掉”。所以 (3, 2, 3) 沿 axis=0 求 max 后剩下 (2, 3)。</div>
+    <div><b>np.arange(2, 9, 3) 不包含 9</b>和 Python range 一样是左闭右开 [start, stop)，结果是 [2, 5, 8]；想要包含两端并按个数均分，改用 np.linspace。</div>
+    <div><b>torch.Tensor() 是 FloatTensor 别名</b>传整数列表 [1, 2] 进去也会默默变成 float32；写新代码统一用工厂函数 torch.tensor(..., dtype=...) 更稳妥。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。每层标注对应的《PyTorch 深度学习实战》原专栏讲次。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@matrix-code--v1.2.0/plugins/matrix-code/skills/matrix-code-render-style/assets/matrix/matrix-code.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 精确数学计算（与 ref/layer0.py 逐位一致） ---------- */
+const FLAT6=[0,1,2,3,4,5];
+const C_2x3=[[0,1,2],[3,4,5]];
+const C_3x2=[[0,1],[2,3],[4,5]];
+// np.arange(6).reshape(2,3).reshape((3,2), order='F')：先按列读 [0,3,1,4,2,5]，再按列填入 (3,2)
+const F_3x2=[[0,4],[3,2],[1,5]];
+const F_MAP=[[0,4],[3,2],[1,5]]; // 每个逻辑位置对应的底层一维内存索引
+
+// 真实浏览器 ArrayBuffer IEEE-754 float64 → int32 字节重解释（精确复现 [0, 1072693248, ...]）
+const F64_BUF=new Float64Array([1.0,2.0,3.0,4.0]);
+const BAD_I32=Array.from(new Int32Array(F64_BUF.buffer));
+const BAD_I32_2x4=[BAD_I32.slice(0,4),BAD_I32.slice(4,8)];
+const SAFE_I32_2x2=[[1,2],[3,4]];
+
+// 第 02 讲原例：4 位同学 × 3 款游戏 interest_score
+const SCORE=[[4,7,5],[4,2,5],[7,2,4],[1,2,4]];
+const SCORE_SUM0=[0,1,2].map(c=>SCORE.reduce((s,r)=>s+r[c],0));           // [16, 13, 18]
+const SCORE_SUM1=SCORE.map(r=>r.reduce((s,v)=>s+v,0));                    // [16, 11, 13, 7]
+const SCORE_MEAN0=SCORE_SUM0.map(v=>v/4);                                 // [4.0, 3.25, 4.5]
+const SCORE_MEAN1=SCORE_SUM1.map(v=>v/3);                                 // [5.3333, 3.6667, 4.3333, 2.3333]
+
+// 第 02 讲原例：np.arange(18).reshape(3, 2, 3)
+const T3=[0,1,2].map(d=>[0,1].map(r=>[0,1,2].map(c=>d*6+r*3+c)));
+const MAX3_0=[0,1].map(r=>[0,1,2].map(c=>Math.max(T3[0][r][c],T3[1][r][c],T3[2][r][c])));       // (2,3)
+const MAX3_1=[0,1,2].map(d=>[0,1,2].map(c=>Math.max(T3[d][0][c],T3[d][1][c])));                 // (3,3)
+const MAX3_2=[0,1,2].map(d=>[0,1].map(r=>Math.max(T3[d][r][0],T3[d][r][1],T3[d][r][2])));       // (3,2)
+
+/* ---------- 交互状态 ---------- */
+let shMode='2x3c',dtMode='f64',ax=1,agg='mean',tCase='lower',selMem=1;
+let S=null,codeFX=null,wireFX=null;
+const E={},B={};
+
+/* ---------- 步骤与小实验 ---------- */
+const STEPS=[
+{t:'全程总览',on:()=>['mem',shMode==='2x3c'?'m23':'m32','cage','links'],code:['s23','ax1'],look:'code',
+ cam:()=>PTV.fit(S,[B.mem,B.right],PTV.dir(.06,.32,1)),
+ d:'下面是一条铺着代码雨的一维连续内存槽，6 个数字紧紧挨在一起；上面用线框罩出一个 (2, 3) 的逻辑壳，右边方块墙是它呈现出的矩阵样子。换形状、换类型、沿轴压扁，全都是在这同一段内存上换读法。',
+ f:()=>['\\text{Tensor} = \\text{Storage}(\\text{一维字节}) + (\\text{dtype},\\ \\text{shape},\\ \\text{stride})',{say:'第 0 层先看清 <b>Storage</b>、<b>dtype</b> 和 <b>axis</b> 三个地基零件'}],
+ fw:'第 1 层继续站在同一条内存槽上，看 permute 怎么只改步长不搬家、以及为什么 view 会报错。'},
+
+{t:'为什么不用 Python 列表：一维连续内存',on:['mem'],code:['imp','s1'],look:'code',
+ cam:()=>PTV.fit(S,[B.mem],PTV.dir(.04,.38,1)),
+ d:'Python 的 list 像一串满屋子乱指的便签，每个元素类型可以不同，读起来慢且占内存。NumPy 的 ndarray 和 PyTorch 的 Tensor 把同类型数字紧密排成一整条连续砖块，CPU/GPU 可以一口气成批吞进去算。',
+ f:()=>['\\text{总字节数} = \\text{size} \\times \\text{itemsize}',{say:'6 个 int64 连续占 <b>6 × 8 = 48 字节</b>，中间没有任何空隙'}],
+ fw:'正因为内存是连续一维的，才能在上面套不同形状的线框而不必复制数据。'},
+
+{t:'给一维内存戴上形状壳（C 与 F 顺序）',on:()=>['mem',shMode==='2x3c'?'m23':'m32','cage','links'],code:['s23','s32c','s32f'],look:'wire',own:'shape',
+ cam:()=>PTV.fit(S,[B.mem,B.right],PTV.dir(.08,.3,1)),
+ d:'把 6 个数从 (2, 3) 变形成 (3, 2)，底层一维砖块顺序没动。按默认的 C 顺序（行优先），顺着填成 [[0,1],[2,3],[4,5]]；换成 F 顺序（列优先），先按列读出 [0,3,1,4,2,5] 再按列填入，变成 [[0,4],[3,2],[1,5]]。切换按钮看发光连线怎么在内存里跳步。',
+ f:()=>shMode==='2x3c'
+   ?['\\text{shape}=(2,3),\\quad \\text{order}=\\text{\x27C\x27}',{eq:'[[0, 1, 2],\n [3, 4, 5]]'}]
+   :shMode==='3x2c'
+   ?['\\text{shape}=(3,2),\\quad \\text{order}=\\text{\x27C\x27}',{eq:'[[0, 1],\n [2, 3],\n [4, 5]]'}]
+   :['\\text{shape}=(3,2),\\quad \\text{order}=\\text{\x27F\x27}',{eq:'[[0, 4],\n [3, 2],\n [1, 5]]'}],
+ fw:'PyTorch 默认全按 C 顺序（行优先）排布，第 1 层会把跳步写成 stride 元组。'},
+
+{t:'dtype 决定每格切几个字节',on:['dtStrip','dtWall','dtCage'],code:['dt0','dtSafe','dtBad'],look:'wire',own:'dtype',inset:'bytes',
+ cam:()=>PTV.fit(S,[B.dt],PTV.dir(.04,.28,1)),
+ d:'4 个 float64 占 32 字节（每格 8 字节）。正确转整数是调用 .astype("int32")，新开 16 字节写出 [[1,2],[3,4]]。如果图省事直接改 arr.dtype = "int32"，它不会换算数值，而是把原来的 32 字节硬切两半当成 8 个整数读，蹦出 1072693248 这样的乱码！',
+ f:()=>dtMode==='raw'
+   ?[{say:'<b style="color:#FDA4AF">直接改 .dtype：</b>32 字节被硬读成 (2, 4) 共 8 个 int32'},{eq:'[[0, 1072693248, 0, 1073741824],\n [0, 1074266112, 0, 1074790400]]'}]
+   :dtMode==='astype'
+   ?[{say:'<b>.astype("int32")：</b>安全新开 16 字节，shape 保持 (2, 2)'},{eq:'[[1, 2],\n [3, 4]]'}]
+   :[{say:'<b>原数组 float64：</b>每格 8 字节，4 格共 32 字节'},{eq:'[[1.0, 2.0],\n [3.0, 4.0]]'}],
+ fw:'图像像素常用 uint8（1 字节），模型权重常用 float32（4 字节），类别标签常用 int64（8 字节）。'},
+
+{t:'二维数组沿轴压扁（第 02 讲打分表）',on:()=>['scWall',ax===0?'scOut0':'scOut1','scLinks'],code:['sc0','ax0','ax1'],look:'wire',own:'axis2',
+ cam:()=>PTV.fit(S,[B.sc],PTV.dir(.05,.24,1)),
+ d:'4 位同学给 3 款游戏打分，排成 (4, 3)。axis=0 沿着竖着的第 0 维压扁，把 4 位同学合成 3 款游戏的总分/均分（shape 变 (3,)）；axis=1 沿着横着的第 1 维压扁，把 3 款游戏合成每位同学的总分/均分（shape 变 (4,)）。',
+ f:()=>{
+   const vals=ax===0?(agg==='sum'?SCORE_SUM0:SCORE_MEAN0):(agg==='sum'?SCORE_SUM1:SCORE_MEAN1);
+   return [`\\text{shape } (4,3) \\xrightarrow{\\text{${agg}(axis=${ax})}} (${ax===0?3:4},)`,{say:`结果：<b>[${vals.map(v=>fmt(v,agg==='sum'?0:2)).join(', ')}]</b>`}];
+ },
+ fw:'第 2 层的 argmax(axis=2) 与第 9 层的 Softmax(dim=1)，都是沿着指定轴把这一维压缩掉。'},
+
+{t:'三维张量的三根轴（3 × 2 × 3）',on:['t3Slices','t3Out','t3Links'],code:['t3a','t3m'],look:'wire',own:'axis3',
+ cam:()=>PTV.fit(S,[B.t3],PTV.dir(.26,.34,1)),
+ d:'再升一维：把 0 到 17 排成 (3, 2, 3)——三片 2 × 3 叠在一起。口诀不变：沿哪根轴聚合，就把 shape 里的哪一个数划掉！沿 axis=0 压掉深度剩 (2, 3)，沿 axis=1 压掉行剩 (3, 3)，沿 axis=2 压掉列剩 (3, 2)。',
+ f:()=>{
+   const sh=['(2, 3)','(3, 3)','(3, 2)'][ax],out=[MAX3_0,MAX3_1,MAX3_2][ax];
+   return [`(3, 2, 3) \\xrightarrow{\\max(\\text{axis}=${ax})} ${sh}`,{eq:out.map(r=>'['+r.map(v=>String(v).padStart(2,' ')).join(', ')+']').join('\n')}];
+ },
+ fw:'PyTorch 里批次图像是 4 维 (B, C, H, W)，只是把同样的轴记法再往前多加一根。'},
+
+{t:'走进 PyTorch：tensor() vs Tensor()',on:['ptPair'],code:['pt0','pt1','pt2'],look:'wire',own:'pt',inset:'bytes',
+ cam:()=>PTV.fit(S,[B.pt],PTV.dir(.04,.24,1)),
+ d:'PyTorch 里把 NumPy 的 axis 改叫 dim，把 size 改叫 numel()，其他几乎一模一样。唯一新手高频坑：torch.tensor([1, 2]) 根据输入推断成 int64（16 字节，能做索引）；大写 torch.Tensor([1, 2]) 永远造出 float32（8 字节，拿去查词表会直接报错）！',
+ f:()=>tCase==='lower'
+   ?[{say:'<b>torch.tensor([1, 2])：</b>dtype = <b>torch.int64</b>，占 <b>16 字节</b>，可用于 Embedding / 索引'}]
+   :[{say:'<b style="color:#FDA4AF">torch.Tensor([1, 2])：</b>dtype = <b>torch.float32</b>，占 <b>8 字节</b>，拿去做索引会报 TypeError'}],
+ fw:'第 3 层你会看到 Tensor 比 NumPy 多出的最核心字段：requires_grad 与 grad_fn。'}
+];
+
+const EXPS={
+dtypeBug:{t:'直接改 .dtype 字节惨案',no:1,step:3,on:['dtStrip','dtWall','dtCage'],code:['dt0','dtBad','dtSafe'],look:'wire',own:'dtype',inset:'bytes',
+ cam:()=>PTV.fit(S,[B.dt],PTV.dir(.04,.28,1)),
+ d:'把 4 个 float64 强行设成 arr.dtype = "int32"，底层的 32 个字节根本没重新算，只是每 8 字节被劈成两个 4 字节整数：1.0 的 IEEE-754 高 32 位正好是 1072693248！点按钮切回 .astype("int32")，看内存如何安全重写成 [[1,2],[3,4]]。',
+ f:()=>[{say:'原专栏第 02 讲复现：float64(1.0) → int32 <b>[0, 1072693248]</b>'},{eq:dtMode==='raw'?'[[0, 1072693248, 0, 1073741824],\n [0, 1074266112, 0, 1074790400]]':'[[1, 2],\n [3, 4]]'}],
+ fw:'遇到莫名其妙的十亿级大数或形状凭空翻倍，第一时间检查是不是不小心把字节视图改错类型了。'},
+
+orderCF:{t:'C 顺序 vs F 顺序变形',no:2,step:2,on:()=>['mem',shMode==='2x3c'?'m23':'m32','cage','links'],code:['s23','s32c','s32f'],look:'wire',own:'shape',
+ cam:()=>PTV.fit(S,[B.mem,B.right],PTV.dir(.08,.3,1)),
+ d:'同样把 (2, 3) 的 [[0,1,2],[3,4,5]] 变形成 (3, 2)，F 顺序先一列一列拆成 0,3,1,4,2,5 再一列一列装回去，得到 [[0,4],[3,2],[1,5]]。观察发光连线：同样 6 个底部内存格，只是读取次序拐了弯。',
+ f:()=>['\\text{C: }[[0,1],[2,3],[4,5]]\\quad\\text{vs}\\quad\\text{F: }[[0,4],[3,2],[1,5]]',{say:`当前显示：<b>${shMode==='3x2f'?'F 顺序（列优先）':shMode==='3x2c'?'C 顺序 (3,2)':'C 顺序 (2,3)'}</b>`}],
+ fw:'第 1 层会看到，真正让内存访问跳来跳去的其实是 stride 步长。'},
+
+tensorCase:{t:'torch.tensor vs torch.Tensor',no:3,step:6,on:['ptPair'],code:['pt0','pt1','pt2'],look:'wire',own:'pt',inset:'bytes',
+ cam:()=>PTV.fit(S,[B.pt],PTV.dir(.04,.24,1)),
+ d:'两行代码只差一个大小写字母：torch.tensor([1, 2]) 推出 int64（每数 8 字节），torch.Tensor([1, 2]) 则是 FloatTensor 构造函数，强制转成 float32（每数 4 字节）。后面做分类标签或查词表，用错大小写就会立刻撞类型错误。',
+ f:()=>[{say:'记住口诀：<b>小写推类型，大写总浮点</b>'},{say:`当前高亮：<b>${tCase==='lower'?'torch.tensor([1, 2]) → int64 (16 B)':'torch.Tensor([1, 2]) → float32 (8 B)'}</b>`}],
+ fw:'后续所有层统一使用小写 torch.tensor(..., dtype=...)。'}
+};
+
+/* ---------- 代码面板（与 ref/layer0.py 逐位对应） ---------- */
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('imp','import numpy as np, torch');
+  if(L0.is(3)||L0.is('dtypeBug')){
+    add('dt0','arr = np.array([[1., 2.], [3., 4.]], dtype="float64")','# 4 格 × 8B = 32 字节');
+    add('dtSafe','safe = arr.astype("int32")',`# → ${JSON.stringify(SAFE_I32_2x2)} (16B)`,1);
+    add('dtBad','bad = arr.copy(); bad.dtype = "int32"',`# 坑！→ [0, ${BAD_I32[1]}, 0, ${BAD_I32[3]}, ...]`,1);
+    return L;
+  }
+  if(L0.is(4)){
+    add('sc0','score = np.array([[4,7,5],[4,2,5],[7,2,4],[1,2,4]])','# 4 同学 × 3 游戏');
+    add('ax0',`score.${agg}(axis=0)`,`# 压掉第0维 → [${(agg==='sum'?SCORE_SUM0:SCORE_MEAN0).map(v=>fmt(v,agg==='sum'?0:2)).join(', ')}]`,1);
+    add('ax1',`score.${agg}(axis=1)`,`# 压掉第1维 → [${(agg==='sum'?SCORE_SUM1:SCORE_MEAN1).map(v=>fmt(v,agg==='sum'?0:2)).join(', ')}]`,1);
+    return L;
+  }
+  if(L0.is(5)){
+    const out=[MAX3_0,MAX3_1,MAX3_2][ax];
+    add('t3a','a = np.arange(18).reshape(3, 2, 3)','# 18 个数，3 维张量');
+    add('t3m',`a.max(axis=${ax})`,`# shape ${['(2,3)','(3,3)','(3,2)'][ax]} → 第一行 [${out[0].join(', ')}]`,1);
+    return L;
+  }
+  if(L0.is(6)||L0.is('tensorCase')){
+    add('pt0','t_low = torch.tensor([1, 2])','# → dtype=torch.int64, 16 字节',1);
+    add('pt1','t_cap = torch.Tensor([1, 2])','# → dtype=torch.float32, 8 字节',1);
+    add('pt2','x = torch.zeros(2, 3, 5); x.numel()','# → shape [2,3,5], numel=30',1);
+    return L;
+  }
+  add('s1','flat = np.arange(6)','# 一维连续内存：[0, 1, 2, 3, 4, 5]');
+  add('s23','a = flat.reshape(2, 3)','# → [[0, 1, 2], [3, 4, 5]]',1);
+  add('s32c','a.reshape((3, 2), order="C")','# → [[0, 1], [2, 3], [4, 5]]',1);
+  add('s32f','a.reshape((3, 2), order="F")','# → [[0, 4], [3, 2], [1, 5]]',1);
+  add('ax1','score = np.array([[4,7,5],[4,2,5],[7,2,4],[1,2,4]])');
+  add('ax1','score.mean(axis=1)','# → [5.33, 3.67, 4.33, 2.33]',1);
+  return L;
+}
+
+/* ---------- 3D 场景搭建 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 底部一维连续物理内存条（6 格）
+  E.mem=PTV.memoryStrip(S,{group:'mem',n:6,x:0,y:-.8,z:1.2,cell:.86,gap:.1,h:.34,matrix:false});
+  E.mem.set(FLAT6,{scale:6,fmt:v=>String(v)});
+  S.label('一维物理内存 Storage（6 格紧挨，永远排成一条线）',[0,-1.45,1.95],{group:'mem',cls:'sm'});
+
+  // 2) 上方逻辑矩阵墙 (2,3) 与 (3,2) + wireframe 逻辑壳
+  E.w23=NV.wall(S,{id:'m23',x:0,y:1.95,rows:2,cols:3,cell:.72,scale:6,depth:[.18,.65],label:'逻辑视图 (2, 3)',sub:'order = C'});
+  E.w23.set(C_2x3);
+  E.w32=NV.wall(S,{id:'m32',x:0,y:2.1,rows:3,cols:2,cell:.72,scale:6,depth:[.18,.65],label:'逻辑视图 (3, 2)',sub:'order = C'});
+  E.w32.set(C_3x2);
+  E.cage=PTV.viewCage(S,{group:'cage',x:0,y:1.95,z:.22,w:2.45,h:1.7,d:.95,mode:'frag',wireColor:'#5FE3FF',label:'shape 逻辑壳（不搬数据）'});
+
+  // 内存格 → 逻辑格映射弧线（6 条）
+  E.mapLines=[];
+  for(let i=0;i<6;i++){
+    const a=E.mem.pos(i,.05),b=E.w23.pos(Math.floor(i/3),i%3,.1);
+    E.mapLines.push(PTV.tube(S,'links',[a,V3((a.x+b.x)/2,.65,.85),b],0x38BDF8,.45,.022));
+  }
+
+  // 3) 第 3 步：dtype 字节错位演示区（32 字节槽 → (2,2) 或 (2,4)）
+  E.dtStrip=PTV.memoryStrip(S,{group:'dtStrip',n:8,x:0,y:-.85,z:1.1,cell:.66,gap:.06,h:.3,prefix:'4B×',matrix:false});
+  E.dtWall=NV.wall(S,{id:'dtWall',x:0,y:1.85,rows:2,cols:4,cell:.74,scale:4,depth:[.18,.6],label:'float64 (2, 2)',sub:'每格 8 字节，共 32 字节'});
+  E.dtCage=PTV.viewCage(S,{group:'dtCage',x:0,y:1.85,z:.22,w:3.25,h:1.72,d:.9,mode:'frag',wireColor:'#F97316',label:'同一段 32 字节内存'});
+
+  // 4) 第 4 步：4×3 interest_score 沿轴压扁
+  E.scWall=NV.wall(S,{id:'scWall',x:-2.1,y:1.1,rows:4,cols:3,cell:.66,scale:8,depth:[.18,.65],label:'interest_score (4, 3)',sub:'4 位同学 × 3 款游戏',rowLabels:true});
+  E.scWall.set(SCORE);
+  E.scOut0=NV.wall(S,{id:'scOut0',x:2.35,y:1.1,rows:1,cols:3,cell:.72,scale:20,depth:[.2,.75],label:'沿 axis=0 压扁 (3,)',sub:'每款游戏总分'});
+  E.scOut1=NV.wall(S,{id:'scOut1',x:2.35,y:1.1,rows:4,cols:1,cell:.66,scale:20,depth:[.2,.75],label:'沿 axis=1 压扁 (4,)',sub:'每位同学均分'});
+  E.scOut0.set([SCORE_SUM0]);E.scOut1.set(SCORE_MEAN1.map(v=>[v]));
+  E.scLb=S.label('',[2.35,-.65,.2],{group:'scWall',cls:'ac'});
+  E.scLink=PTV.tube(S,'scLinks',[V3(-.8,1.1,.2),V3(.75,1.5,.3),V3(1.65,1.1,.2)],0x00F2A9,.8,.032);
+
+  // 5) 第 5 步：3D (3, 2, 3) 三片深度叠放
+  E.t3W=[0,1,2].map(d=>{
+    const w=NV.wall(S,{id:'t3Slices',x:-2.4,y:1.2,rows:2,cols:3,cell:.58,scale:18,depth:[.16,.46],label:d===0?'3D 张量 (3, 2, 3)':undefined,sub:d===0?'3 片 × 2 行 × 3 列':undefined});
+    w.set(T3[d]);
+    w.mesh.position.z=(1-d)*1.15;
+    S.label(`d=${d}`,[-3.55,1.2,(1-d)*1.15+.2],{group:'t3Slices',cls:'sm'});
+    return w;
+  });
+  E.t3Out=NV.wall(S,{id:'t3Out',x:2.3,y:1.2,rows:3,cols:3,cell:.62,scale:18,depth:[.18,.68],label:'max 结果',sub:''});
+  E.t3Lb=S.label('',[2.3,-.65,.2],{group:'t3Out',cls:'ac'});
+  PTV.tube(S,'t3Links',[V3(-1.1,1.2,.2),V3(.6,1.65,.3),V3(1.2,1.2,.2)],0x38BDF8,.78,.032);
+
+  // 6) 第 6 步：torch.tensor vs torch.Tensor
+  E.ptLow=PTV.memoryStrip(S,{group:'ptPair',n:2,x:-2.5,y:.8,z:0,cell:1.25,gap:.14,h:.48,prefix:'8B #',matrix:false});
+  E.ptLow.set([1,2],{scale:3,colors:[0x38BDF8,0x38BDF8],fmt:v=>`${v} (int64)`});
+  S.label('<b>torch.tensor([1, 2])</b><br>int64 · 2 × 8B = 16 字节 · 可索引',[-2.5,2.05,0],{group:'ptPair',cls:'ok'});
+  E.ptCap=PTV.memoryStrip(S,{group:'ptPair',n:2,x:2.5,y:.8,z:0,cell:.86,gap:.12,h:.36,prefix:'4B #',matrix:false});
+  E.ptCap.set([1.0,2.0],{scale:3,colors:[0xF97316,0xF97316],fmt:v=>`${v.toFixed(1)} (fp32)`});
+  S.label('<b>torch.Tensor([1, 2])</b><br>float32 · 2 × 4B = 8 字节 · 索引报错', [2.5,2.05,0],{group:'ptPair',cls:'err'});
+
+  // 外框登记
+  B.mem=E.mem.box;
+  B.right=PTV.b3(-2.8,2.8,-.9,3.5,-.5,1.8);
+  B.dt=PTV.b3(-3.3,3.3,-1.2,3.4,-.4,1.6);
+  B.sc=PTV.b3(-3.8,3.8,-.9,3.1,-.3,.9);
+  B.t3=PTV.b3(-4.0,3.8,-.9,3.0,-1.5,1.7);
+  B.pt=PTV.b3(-4.4,4.4,-.2,2.8,-.6,.8);
+  S.box('all',{x:0,y:1.0,w:10,h:6});
+  MV.stars(S);
+
+  // 先装 wireframe（只给标了 wire 的逻辑壳加线），再装 matrix-code（按步骤扫成代码雨）
+  wireFX=PTV.ensureWire(S);
+  if(window.MatrixCode){
+    codeFX=MatrixCode.stage(S,{mode:'env',amount:1,size:6.2,sky:.35});
+  }
+  return S;
+}
+
+/* ---------- 画面与控件同步 ---------- */
+function draw(){
+  if(!S)return;
+  // 步骤 0/2：切换 (2,3) vs (3,2) C/F 视图（用独立分组同步显隐，避免与 NV.wall 冲突）
+  const show23=shMode==='2x3c';
+  if(E.w23&&E.w32&&(L0.is(0)||L0.is(2)||L0.is('orderCF'))){
+    S.show('m23',show23,-1);S.show('m32',!show23,-1);
+    if(!show23){
+      E.w32.set(shMode==='3x2c'?C_3x2:F_3x2);
+      if(E.w32.title)E.w32.title.el.innerHTML=`<b>逻辑视图 (3, 2)</b><span>order = ${shMode==='3x2c'?'C（行优先）':'F（列优先）'}</span>`;
+    }
+    E.cage.setBox(0,show23?1.95:2.1,.22,show23?2.45:1.72,show23?1.7:2.42,.95);
+    E.mem.set(FLAT6,{scale:6,hi:[selMem],fmt:v=>String(v)});
+    E.mapLines.forEach((tb,i)=>tb.setColor(shMode==='3x2f'?(i%2?0xF97316:0x00F2A9):0x38BDF8));
+  }
+
+  // 步骤 3：dtype 演示
+  if(E.dtStrip&&L0.vis('dtStrip')){
+    if(dtMode==='f64'){
+      E.dtStrip.set(['1.0 高','1.0 低','2.0 高','2.0 低','3.0 高','3.0 低','4.0 高','4.0 低'],{colors:[0x38BDF8,0x1D4ED8,0x38BDF8,0x1D4ED8,0x38BDF8,0x1D4ED8,0x38BDF8,0x1D4ED8],fmt:v=>v});
+      E.dtWall.set([[1,2,0,0],[3,4,0,0]]);
+      if(E.dtWall.title)E.dtWall.title.el.innerHTML='<b>float64 (2, 2)</b><span>每格 8 字节，共 32 字节</span>';
+      E.dtCage.setBox(-.74,1.85,.22,1.65,1.7,.9);
+    }else if(dtMode==='astype'){
+      E.dtStrip.set([1,2,3,4,'—','—','—','—'],{colors:[0x00F2A9,0x00F2A9,0x00F2A9,0x00F2A9,0x1E293B,0x1E293B,0x1E293B,0x1E293B],fmt:v=>String(v)});
+      E.dtWall.set([[1,2,0,0],[3,4,0,0]]);
+      if(E.dtWall.title)E.dtWall.title.el.innerHTML='<b>.astype("int32") → (2, 2)</b><span>新开 16 字节，值准确转换</span>';
+      E.dtCage.setBox(-.74,1.85,.22,1.65,1.7,.9);
+    }else{
+      E.dtStrip.set(BAD_I32,{colors:BAD_I32.map(v=>v>1e6?0xF97316:0x64748B),fmt:v=>v>1e6?'1.07e9':'0'});
+      E.dtWall.set(BAD_I32_2x4.map(r=>r.map(v=>v>1e6?-4:0.2)));
+      if(E.dtWall.title)E.dtWall.title.el.innerHTML='<b style="color:#FDA4AF">.dtype = "int32" → (2, 4)</b><span>原地硬切 32B，出现 1072693248 乱码！</span>';
+      E.dtCage.setBox(0,1.85,.22,3.22,1.7,.9);
+    }
+  }
+
+  // 步骤 4：二维轴聚合
+  if(E.scOut0&&L0.is(4)){
+    const is0=ax===0;
+    S.show('scOut0',is0,-1);S.show('scOut1',!is0,-1);
+    const v0=agg==='sum'?SCORE_SUM0:SCORE_MEAN0,v1=agg==='sum'?SCORE_SUM1:SCORE_MEAN1;
+    E.scOut0.set([v0]);E.scOut1.set(v1.map(v=>[v]));
+    if(E.scOut0.title)E.scOut0.title.el.innerHTML=`<b>${agg}(axis=0) → (3,)</b><span>压扁 4 行，留 3 列</span>`;
+    if(E.scOut1.title)E.scOut1.title.el.innerHTML=`<b>${agg}(axis=1) → (4,)</b><span>压扁 3 列，留 4 行</span>`;
+    E.scLb.el.textContent='['+(is0?v0:v1).map(v=>fmt(v,agg==='sum'?0:2)).join(', ')+']';
+  }
+
+  // 步骤 5：三维轴聚合
+  if(E.t3Out&&L0.vis('t3Out')){
+    const m=[MAX3_0,MAX3_1,MAX3_2][ax];
+    const pad=[0,1,2].map(r=>[0,1,2].map(c=>(m[r]&&m[r][c]!==undefined)?m[r][c]:0));
+    E.t3Out.set(pad);
+    if(E.t3Out.title)E.t3Out.title.el.innerHTML=`<b>max(axis=${ax}) → ${['(2, 3)','(3, 3)','(3, 2)'][ax]}</b><span>划掉第 ${ax} 维</span>`;
+    E.t3Lb.el.textContent=`第 0 行：[${m[0].join(', ')}]`;
+  }
+}
+
+function ui(){
+  const inDt=L0.is(3)||L0.is('dtypeBug'),in2=L0.is(4),in3=L0.is(5),inPt=L0.is(6)||L0.is('tensorCase');
+  if(inDt){
+    $('#rShape').textContent=dtMode==='raw'?'(2, 4)':'(2, 2)';
+    $('#rDtype').textContent=dtMode==='f64'?'float64':'int32';
+    $('#rBytes').textContent=dtMode==='astype'?'4 / 16 B':dtMode==='raw'?'8 / 32 B（错位）':'4 / 32 B';
+    $('#rMode').textContent=dtMode==='raw'?'原地重解释':dtMode==='astype'?'安全新拷贝':'原始数组';
+  }else if(in2){
+    $('#rShape').textContent=`(4, 3) → (${ax===0?3:4},)`;$('#rDtype').textContent=agg==='sum'?'int64':'float64';
+    $('#rBytes').textContent='12 → '+(ax===0?3:4);$('#rMode').textContent=`${agg}(axis=${ax})`;
+  }else if(in3){
+    $('#rShape').textContent=`(3,2,3) → ${['(2,3)','(3,3)','(3,2)'][ax]}`;$('#rDtype').textContent='int64';
+    $('#rBytes').textContent='18 → '+[6,9,6][ax];$('#rMode').textContent=`max(axis=${ax})`;
+  }else if(inPt){
+    $('#rShape').textContent='(2,)';$('#rDtype').textContent=tCase==='lower'?'torch.int64':'torch.float32';
+    $('#rBytes').textContent=tCase==='lower'?'2 / 16 B':'2 / 8 B';$('#rMode').textContent=tCase==='lower'?'可做索引':'索引报错';
+  }else{
+    $('#rShape').textContent=shMode==='2x3c'?'(2, 3)':'(3, 2)';$('#rDtype').textContent='int64';
+    $('#rBytes').textContent='6 / 48 B';$('#rMode').textContent=shMode==='3x2f'?"order='F'":"order='C'";
+  }
+  $$('[data-sh]').forEach(b=>b.classList.toggle('on',b.dataset.sh===shMode));
+  $$('[data-dt]').forEach(b=>b.classList.toggle('on',b.dataset.dt===dtMode));
+  $$('[data-ax]').forEach(b=>b.classList.toggle('on',+b.dataset.ax===ax));
+  $$('[data-agg]').forEach(b=>b.classList.toggle('on',b.dataset.agg===agg));
+  $('#bAx2').disabled=!in3;
+  $('#status').innerHTML=inDt&&dtMode==='raw'
+    ?'<b style="color:#FDA4AF">警告：</b>直接修改 .dtype 不会换算数字，而是按新步宽强行重读原始字节！'
+    :inPt&&tCase==='upper'
+    ?'<b style="color:#FDA4AF">注意：</b>torch.Tensor([1,2]) 是 FloatTensor 别名，传入整数也会变成 float32。'
+    :'<b>提示：</b>切换上方按钮，3D 画面、公式与下方可运行代码会同步更新。';
+}
+
+function inset(k,svg,txt){
+  if(L0.is(3)||L0.is('dtypeBug')){
+    txt.innerHTML='<b>字节占用对比：</b>同一段 32 字节如何被切块';
+    PTV.chart(svg,{x:[0,3],y:[0,36],l:34,xt:[[.5,'float64'],[1.5,'astype'],[2.5,'直接改']],yt:[0,16,32],grid:1,
+      bars:[{x0:.18,x1:.82,y:32,c:'#38BDF8'},{x0:1.18,x1:1.82,y:16,c:'#00F2A9'},{x0:2.18,x1:2.82,y:32,c:'#F97316'}]});
+  }else{
+    txt.innerHTML='<b>两个元素的字节大小：</b>int64 (16B) vs float32 (8B)';
+    PTV.chart(svg,{x:[0,2],y:[0,20],l:34,xt:[[.5,'tensor()'],[1.5,'Tensor()']],yt:[0,8,16],grid:1,
+      bars:[{x0:.2,x1:.8,y:16,c:'#38BDF8'},{x0:1.2,x1:1.8,y:8,c:'#F97316'}]});
+  }
+}
+
+const OWN={
+  shape:()=>`<div class="seg"><span>变形</span>${[['2x3c','C (2,3)'],['3x2c','C (3,2)'],['3x2f','F (3,2)']].map(([k,s])=>`<button type="button" data-sh="${k}" class="${shMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  dtype:()=>`<div class="seg"><span>操作</span>${[['f64','float64'],['astype','astype'],['raw','直接改（坑）']].map(([k,s])=>`<button type="button" data-dt="${k}" class="${dtMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  axis2:()=>`<div class="seg"><span>轴</span>${[0,1].map(k=>`<button type="button" data-ax="${k}" class="${ax===k?'on':''}">axis=${k}</button>`).join('')}</div><div class="seg"><span>算</span>${['sum','mean'].map(k=>`<button type="button" data-agg="${k}" class="${agg===k?'on':''}">${k}</button>`).join('')}</div>`,
+  axis3:()=>`<div class="seg"><span>压掉哪一维</span>${[0,1,2].map(k=>`<button type="button" data-ax="${k}" class="${ax===k?'on':''}">axis=${k}</button>`).join('')}</div>`,
+  pt:()=>`<div class="seg"><span>对比</span><button type="button" data-tc="lower" class="${tCase==='lower'?'on':''}">torch.tensor([1,2])</button><button type="button" data-tc="upper" class="${tCase==='upper'?'on':''}">torch.Tensor([1,2])</button></div>`
+};
+
+const L0=PTV.lesson({
+  n:0,steps:STEPS,exps:EXPS,
+  groups:['mem','m23','m32','cage','links','dtStrip','dtWall','dtCage','scWall','scOut0','scOut1','scLinks','t3Slices','t3Out','t3Links','ptPair'],
+  base:['mem','dtStrip','scWall','t3Slices','ptPair'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[],hi:['Storage','dtype','shape'],note:{0:'这一层先打通底层连续内存、dtype 字节宽和轴（axis）'}}),
+  enter(s,{exp}){
+    if(exp==='dtypeBug')dtMode='raw';
+    else if(exp==='orderCF')shMode='3x2f';
+    else if(exp==='tensorCase')tCase='upper';
+    else if(L0.is(4)&&ax===2)ax=1;
+  },
+  after(s,{anim}){
+    if(codeFX)codeFX.to(s.look==='code'?1:0,anim?1.2:0);
+    if(wireFX)wireFX.to(s.look==='wire'?1:0,anim?1.0:0);
+  }
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.sh){shMode=t.dataset.sh;L0.refresh(true)}
+  else if(t.dataset.dt){dtMode=t.dataset.dt;L0.refresh(true)}
+  else if(t.dataset.ax!==undefined){ax=+t.dataset.ax;L0.refresh(true)}
+  else if(t.dataset.agg){agg=t.dataset.agg;L0.refresh(true)}
+  else if(t.dataset.tc){tCase=t.dataset.tc;L0.refresh(true)}
+});
+L0.start();
+}
+</script>
+</body>
+</html>

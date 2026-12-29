@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>从一块内存到端到端训练：PyTorch 工程可视化交互课</title>
+<meta name="description" content="参照极客时间《PyTorch 深度学习实战》（方远 32 讲）重排的 3D 可视化交互工程课：1 块连续内存 + 5 行训练心跳 + 4 颗静默暗雷 + 6 套画风。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+<style>
+.hero{padding:clamp(34px,6vw,68px) 0 clamp(24px,4vw,42px)}
+.hero h1{font-size:clamp(30px,5vw,52px);margin:0 0 12px}
+.hero .lead{font-size:clamp(16px,2vw,19px);color:var(--mute);max-width:68ch;margin:0 0 22px;line-height:1.7}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:26px}
+.cta a{display:inline-flex;align-items:center;padding:10px 18px;border-radius:10px;border:1px solid var(--bd);background:var(--hud);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.cta a.pri{background:var(--acc);color:#04101F;border-color:var(--acc)}
+.cta a:hover{border-color:var(--acc)}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px}
+.card{border:1px solid var(--bd);border-radius:12px;background:var(--hud);padding:15px 17px}
+.card b{display:block;color:var(--ink);font-size:15.5px;margin-bottom:4px}
+.card p{margin:0;font-size:14px;color:var(--mute);line-height:1.6}
+.card .pill{display:inline-block;font:12px/1.4 "JetBrains Mono",monospace;color:var(--acc);margin-bottom:6px}
+.mines .card{border-left:3px solid var(--neg)}
+.five-wrap{border:1px solid var(--bd);border-radius:12px;overflow:hidden;background:var(--hud);margin-top:14px}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+  <h1>从一块内存到端到端训练</h1>
+  <p class="lead">一套用 Three.js 做的 PyTorch 工程可视化交互课，参照极客时间方远《PyTorch 深度学习实战》（32 讲）重新规划，与「从 y = kx + b 到 Transformer」「从多臂老虎机到 RLHF」「从一枚硬币到概率图」互补不重样。</p>
+  <div class="cta">
+    <a class="pri" href="layer0-memory.html">从第0层「一块内存」开始 →</a>
+    <a href="layer3-autograd.html">直达第3层：Autograd 动态图</a>
+    <a href="layer4-module.html">直达第4层：5 行心跳与 nn.Module</a>
+    <a href="https://github.com/wuliubao/bytes-to-model/blob/main/docs/plan.md" target="_blank" rel="noopener">阅读完整教学方案 docs/plan.md</a>
+  </div>
+  <div class="five-wrap"><div class="five" id="heroFive"></div></div>
+</div></header>
+
+<section class="band"><div class="in">
+  <h2>六套画风，一种只说一件事</h2>
+  <div class="card-grid">
+    <div class="card"><span class="pill">pleintoon</span><b>现实世界的原始输入</b><p>还没读进内存的真小猫与细长海报，硬边主角一眼分清主次。</p></div>
+    <div class="card"><span class="pill">matrix-code</span><b>底层字节与原始数字流</b><p>图片和句子一旦读进电脑，在机器眼里只剩一串流动的字节。</p></div>
+    <div class="card"><span class="pill">mvworld</span><b>硬件槽位与工程拓扑</b><p>内存条、DataLoader 传送带、多卡 GPU 机柜石岛与 UNet 阶梯塔。</p></div>
+    <div class="card"><span class="pill">nnviz</span><b>正在计算的张量与梯度</b><p>方块墙、参数立方体、前向蓝橙连线、反向品红梯度粒子与实时公式。</p></div>
+    <div class="card"><span class="pill">wireframe</span><b>逻辑视图与网络蓝图</b><p>不搬内存的 shape/stride 外壳、requires_grad 追踪框、感受野与分割网。</p></div>
+    <div class="card"><span class="pill">pomo（独立画幅）</span><b>学完留下的抽象神韵</b><p>把 19 万个像素或千字长文浓缩成寥寥数笔写意与题款，绝不与 nnviz 混用。</p></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="in">
+  <h2>贯穿全课的悬念：4 颗「不报错却翻车」的静默暗雷</h2>
+  <div class="card-grid mines">
+    <div class="card"><span class="pill">暗雷一 · 第1层拆弹</span><b>RGB/BGR 反转与浅拷贝事故</b><p>训练用 Pillow 线上用 OpenCV，或可视化浅拷贝改花上一帧——零报错却全判错。</p></div>
+    <div class="card"><span class="pill">暗雷二 · 第5层拆弹</span><b>Resize(224) 裁残长海报</b><p>传整数只按短边等比缩放再 CenterCrop，长海报直接被切掉核心内容；外加漏 Normalize。</p></div>
+    <div class="card"><span class="pill">暗雷三 · 第4 / 10层拆弹</span><b>forward 现建层与忘切 eval()</b><p>精准复现专栏第 20 讲 UNet forward 内现建 BatchNorm2d 导致参数失踪的真 Bug。</p></div>
+    <div class="card"><span class="pill">暗雷四 · 第11–13层拆弹</span><b>漏 attention_mask 与 −100</b><p>变长文本不遮 &lt;pad&gt;、生成任务标签不把填充位设成 −100，模型全靠填充长度作弊。</p></div>
+  </div>
+</div></section>
+
+<section class="band flow"><div class="in">
+  <div class="route" style="margin-top:0">
+    <h2>整条路线（14 层主线 + 汇总层 + 3 条支线）</h2>
+    <p>阶段一已完成第 0、3、4 层样板页（点击即进交互实验），其余层与 6 站首页开场将按里程碑陆续点亮。</p>
+    <div class="crs" id="route"></div>
+  </div>
+  <p class="note" style="margin-top:28px;padding-top:16px;border-top:1px solid var(--bd)">共建署名：主作者 <a href="https://github.com/wuliubao" target="_blank" rel="noopener" style="color:var(--acc)">wuliubao</a> · AI 共同作者 Antigravity (Gemini) · <a href="https://github.com/wuliubao/bytes-to-model" target="_blank" rel="noopener" style="color:var(--ink)">GitHub 仓库</a></p>
+</div></section>
+
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+PTV.fiveLines(document.getElementById('heroFive'),{
+  mem:true,lines:[1,2,3,4,5],
+  hi:['Storage','loader','model(x)','criterion','zero_grad()','backward()','optimizer.step()'],
+  note:{0:'一切张量的底层真相',1:'第5、11层',2:'第4、6、9–13层',3:'第4、10、12、13层',4:'第3、8层',5:'第4、12层'}
+});
+PTV.route(document.getElementById('route'),-1);
+</script>
+</body>
+</html>

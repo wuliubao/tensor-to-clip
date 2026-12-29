@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第3层 会记账的张量（Autograd）</title>
+<meta name="description" content="一句 loss.backward()，PyTorch 怎么知道每个权重该往哪拧？用 3D 动态计算图讲清 requires_grad、grad_fn、is_leaf、梯度累加与 zero_grad、retain_graph、detach 与 torch.no_grad。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第3层：会记账的张量（Autograd 动态计算图）</h1>
+<p>写完前向计算，只调用一句 <code>loss.backward()</code>，PyTorch 怎么瞬间算出每个权重的梯度？秘密在于它边算边搭一张临时的“记账图”（动态计算图）：前向记下每一步怎么算出来的，反向沿线倒推梯度，算完顺手拆图省显存。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="损失与显存对比图"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--acc)"></i>线框高亮：requires_grad=True 追踪节点 · <i style="background:var(--fwd)"></i>前向建图（grad_fn） · <i style="background:var(--gp)"></i><i style="background:var(--gn)"></i>反向梯度粒子 · <i style="background:var(--ice)"></i>显存缓存柱</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前损失 L</span><output id="rLoss">3.24</output></div>
+      <div class="big"><span>w.grad / b.grad</span><output id="rGrad">−7.20 / −3.60</output></div>
+      <div><span>计算图状态</span><output id="rGraph">已建图</output></div>
+      <div><span>显存占用（8层参考）</span><output id="rMem">4.50 MB</output></div>
+    </div>
+    <div>
+      <label class="row"><span>权重 w</span><input type="range" id="sW" min="-1.5" max="2.5" step="0.05" value="0.5"><output id="oW">0.50</output></label>
+      <label class="row"><span>偏置 b</span><input type="range" id="sB" min="-1.5" max="2.5" step="0.05" value="0.2"><output id="oB">0.20</output></label>
+      <label class="row"><span>输入 x</span><input type="range" id="sX" min="-2.5" max="2.5" step="0.5" value="2.0"><output id="oX">2.00</output></label>
+    </div>
+    <div>
+      <div class="btns">
+        <button type="button" class="pri" id="bFwd">1. 前向建图</button>
+        <button type="button" class="pri" id="bBwd">2. backward()</button>
+        <button type="button" id="bZero">zero_grad()</button>
+        <button type="button" id="bStep">更新 1 步</button>
+        <button type="button" id="bRun8">连跑 8 步</button>
+        <button type="button" id="bReset">重来</button>
+      </div>
+      <div class="seg" role="group" aria-label="Autograd 开关">
+        <span>机制开关</span>
+        <button type="button" id="tZero" class="on">自动 zero_grad</button>
+        <button type="button" id="tRetain">retain_graph</button>
+        <button type="button" id="tNoGrad">torch.no_grad()</button>
+        <button type="button" id="tDetach">u.detach()</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>高亮的是这一步在 PyTorch Autograd 引擎里真正执行的动作，数值与 ref/layer3.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="PyTorch Autograd 动态计算图代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>忘了 zero_grad() 跑 8 步</b>同样学习率 0.05：每次清零梯度时，损失按 4 倍一路缩到 0.0002；忘了清零时，旧梯度和新梯度叠罗汉，第 4 步损失反弹炸到 3.66！</span><button type="button" data-try="noZero">设好这个场景</button></li>
+    <li><span><b>连调两次 backward() 炸图</b>默认情况下，第一次 backward() 跑完立刻拆掉计算图释放显存。再点一次立刻报 RuntimeError；打开 retain_graph=True 才保留图但显存不释放。</span><button type="button" data-try="twiceBwd">设好这个场景</button></li>
+    <li><span><b>torch.no_grad() 与 u.detach()</b>测试/推理时包上 with torch.no_grad()，不建任何 grad_fn，显存占用从 4.50 MB 降到 2.06 MB；点 u.detach() 则只剪断 w 的梯度回传，b.grad 照收 −3.60。</span><button type="button" data-try="noGrad">设好这个场景</button></li>
+  </ol>
+  <p class="note">数学上的链式法则已在「从 y = kx + b 到 Transformer」第4层讲透，这一页聚焦 PyTorch 引擎如何在内存里建图、传梯度、清账和释放显存。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>requires_grad=False</b><span>第9层微调 AlexNet / EfficientNet 时，一句循环冻住骨干网络参数，只练新换的分类头。</span></div>
+    <div><b>zero_grad()</b><span>第4层起，每一轮训练心跳的第 ④ 步都必须先清旧账再 backward()。</span></div>
+    <div><b>with torch.no_grad()</b><span>第12层情感分析与 BERT 评估函数 evaluate() 里必加，省一半显存且加速推理。</span></div>
+    <div><b>detach()</b><span>把张量从计算图里摘出来画图、算统计指标或存日志，防止把整张图拽进内存泄漏。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>为什么 PyTorch 默认要累加梯度？</b>不是设计失误，而是有意为之：显存不够放 batch=64 时，可以跑 4 次 batch=16 的 backward() 把梯度攒在一起，再 step() 一次——但常规训练忘了 zero_grad() 就会翻车。</div>
+    <div><b>中间节点默认不留 .grad</b>只有用户直接建的叶子张量（is_leaf=True，如 w 和 b）会在 backward 后保留 .grad；中间算出来的 u、p、e 用完就丢，想偷看要显式调 .retain_grad()。</div>
+    <div><b>整数张量不能设 requires_grad=True</b>导数是连续微小变化率，只有浮点或复数张量能追踪梯度，给 int64 开 requires_grad 会立刻报错。</div>
+    <div><b>不能直接就地改需要求导的叶子</b>直接写 w -= lr * w.grad 会破坏计算图校验；手动更新权重必须包在 with torch.no_grad(): 里，或者交给下一层的 optimizer.step()。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 微型 Autograd 引擎（与 ref/layer3.py 逐位一致） ---------- */
+function evalDAG(w,b,x,target,detachU,dynRelu){
+  const u=w*x;
+  const branch=dynRelu?(u>0?'pos':'zero'):'linear';
+  const a=dynRelu?(u>0?u:0):u;
+  const p=a+b;
+  const e=p-target;
+  const loss=e*e;
+  const dL_de=2*e,dL_dp=dL_de,dL_db=dL_dp,dL_da=dL_dp;
+  const dL_du=detachU?0:dL_da*(dynRelu&&u<=0?0:1);
+  const dL_dw=detachU?0:dL_du*x;
+  return {u,a,p,e,loss,branch,grads:{L:1,e:dL_de,p:dL_dp,a:dL_da,u:dL_du,b:dL_db,w:dL_dw}};
+}
+function sim8(zeroGrad){
+  let w=.5,b=.2,gw=0,gb=0;const out=[];
+  for(let s=0;s<8;s++){
+    if(zeroGrad){gw=0;gb=0}
+    const r=evalDAG(w,b,2,3,false,false);
+    gw+=r.grads.w;gb+=r.grads.b;
+    out.push({step:s,w,b,loss:r.loss,gw,gb});
+    w-=.05*gw;b-=.05*gb;
+  }
+  return out;
+}
+const CURVE_ZG=sim8(true),CURVE_NOZG=sim8(false);
+
+/* ---------- 状态 ---------- */
+let w=.5,b=.2,x=2.0,target=3.0;
+let gw=0,gb=0,graphAlive=true,bwdCount=0,stepCount=0;
+let autoZero=true,retainGraph=false,noGrad=false,detachU=false,dynRelu=false;
+let errMsg='',hist=[],S=null;
+const E={},B={};
+let R=evalDAG(w,b,x,target,detachU,dynRelu);
+
+function resetState(opts={}){
+  w=opts.w!==undefined?opts.w:.5;b=opts.b!==undefined?opts.b:.2;x=opts.x!==undefined?opts.x:2.0;
+  autoZero=opts.autoZero!==undefined?opts.autoZero:true;
+  retainGraph=!!opts.retainGraph;noGrad=!!opts.noGrad;detachU=!!opts.detachU;dynRelu=!!opts.dynRelu;
+  gw=0;gb=0;bwdCount=0;stepCount=0;errMsg='';hist=[];
+  graphAlive=!noGrad;
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  if(opts.doBwd){doBackward(false)}
+}
+
+function doForward(anim=true){
+  errMsg='';
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  graphAlive=!noGrad;bwdCount=0;
+  if(S&&anim){
+    S.clearSparks();
+    E.fwdLinks.forEach((lk,idx)=>{if(!(detachU&&idx===2))S.spark(lk.curve.getPoint(0),lk.curve.getPoint(1),{delay:idx*.12,color:S.C.fwd,dur:.55})});
+  }
+  L3.refresh(true);
+}
+
+function doBackward(anim=true){
+  if(noGrad){
+    errMsg='RuntimeError: element 0 of tensors does not require grad and does not have a grad_fn（torch.no_grad() 下没有建计算图！）';
+    L3.refresh(true);return;
+  }
+  if(!graphAlive){
+    errMsg='RuntimeError: Trying to backward through the graph a second time — 第一次 backward() 已经把中间计算图拆了！打开 retain_graph=True 或重新前向建图。';
+    L3.refresh(true);return;
+  }
+  errMsg='';
+  if(autoZero&&bwdCount===0&&stepCount===0&&gw===0&&gb===0){/* first pass */}
+  gw+=R.grads.w;gb+=R.grads.b;bwdCount++;
+  if(!retainGraph)graphAlive=false;
+  if(S&&anim){
+    S.clearSparks();
+    E.bwdLinks.forEach((lk,idx)=>{
+      if(detachU&&idx>=2)return;
+      S.spark(lk.curve.getPoint(0),lk.curve.getPoint(1),{delay:idx*.14,color:S.C.gP,dur:.6});
+    });
+  }
+  L3.refresh(true);
+}
+
+function doStep(){
+  if(autoZero){gw=0;gb=0}
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  if(!noGrad){gw+=R.grads.w;gb+=R.grads.b;graphAlive=retainGraph;bwdCount=1}
+  hist.push({step:stepCount,loss:R.loss,w,b,gw,gb});
+  w=Math.max(-2.5,Math.min(3.5,w-.05*gw));
+  b=Math.max(-2.5,Math.min(3.5,b-.05*gb));
+  stepCount++;
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  errMsg='';
+  if(S){E.wWall.flash();E.bWall.flash()}
+  L3.refresh(true);
+}
+
+function run8(){
+  w=.5;b=.2;gw=0;gb=0;hist=[];stepCount=0;errMsg='';noGrad=false;
+  for(let i=0;i<8;i++){
+    if(autoZero){gw=0;gb=0}
+    const r=evalDAG(w,b,x,target,detachU,dynRelu);
+    gw+=r.grads.w;gb+=r.grads.b;
+    hist.push({step:i,loss:r.loss,w,b,gw,gb});
+    w-=.05*gw;b-=.05*gb;
+  }
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  graphAlive=retainGraph;bwdCount=1;
+  L3.refresh(true);
+}
+
+/* ---------- 步骤与小实验 ---------- */
+const ALL=['leaf','ops','fwd','bwd','grad','mem'];
+const STEPS=[
+{t:'全程总览',on:ALL,code:['leaf','fwd','bwd'],
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'左边是参数叶子 w、b（戴着薄荷绿线框，代表 requires_grad=True）和输入 x。前向计算时，PyTorch 现场搭起中间的算子石碑（MulBackward0 → AddBackward0 → PowBackward0）；调用 loss.backward() 后，品红梯度粒子沿 grad_fn 倒飞回 w.grad 和 b.grad，算完顺手拆图省显存。',
+ f:()=>['L = (w\\cdot x + b - t)^2',`\\frac{\\partial L}{\\partial w} = ${live(R.grads.w,2)},\\qquad \\frac{\\partial L}{\\partial b} = ${live(R.grads.b,2)}`],
+ fw:'第 4 层把这套手动记账收进 nn.Module 和 optimizer，变成 5 行训练心跳。'},
+
+{t:'戴上追踪框：requires_grad=True',on:['leaf'],code:['leaf'],
+ cam:()=>PTV.fit(S,[B.leaf],PTV.dir(.06,.26,1)),
+ d:'只有标了 requires_grad=True 的叶子张量（w 和 b）会被 Autograd 盯上——画面上它们套着薄荷绿线框，is_leaf = True。数据 x 和答案 t 不需要更新，不套追踪框。',
+ f:()=>[`w=${live(w,2)},\\ b=${live(b,2)}\\ (\\text{is\\_leaf}=\\text{True})`,`x=${fmt(x,1)},\\ t=${fmt(target,1)}\\ (\\text{requires\\_grad}=\\text{False})`],
+ fw:'第 9 层微调大模型时，把骨干参数的 requires_grad 改成 False，就能把它们冻住不更新。'},
+
+{t:'前向一边算，一边搭动态计算图',on:['leaf','ops','fwd'],code:['fwd'],
+ cam:()=>PTV.fit(S,[B.dag],PTV.dir(.05,.24,1)),
+ d:'每做一次乘法、加法、平方，PyTorch 就当场挂上一块 grad_fn 记账石碑，记下“我是谁算出来的、怎么求导”。这就叫动态计算图——连 Python 的 if 分支都能随时改变图的形状（把 x 拖成负数试试！）。',
+ f:()=>[`u = w\\cdot x = ${live(R.u,2)}\\ (\\text{MulBackward0})`,`p = u + b = ${live(R.p,2)},\\quad L = (p-t)^2 = ${live(R.loss,2)}`],
+ fw:'因为图是前向现搭的，你可以在 forward() 里随意用 print 和 pdb 打断点调试。'},
+
+{t:'loss.backward()：沿图倒飞梯度，算完拆图',on:['leaf','ops','fwd','bwd','grad'],code:['bwd'],own:'bwd',
+ cam:()=>PTV.fit(S,[B.dag,B.grad],PTV.dir(.04,.24,1)),
+ d:'一句 loss.backward() 从最右边的 L 出发，沿 grad_fn 虚线把品红梯度粒子倒传回每个叶子：e = −1.8 → dL/de = −3.6 → b.grad = −3.6，w.grad = −3.6 × 2.0 = −7.2。算完后，中间节点立刻销毁释放显存！',
+ f:()=>['\\frac{\\partial L}{\\partial w} = \\frac{\\partial L}{\\partial e}\\cdot x = 2(wx+b-t)\\cdot x',`w.\\text{grad} = ${live(gw,2)},\\qquad b.\\text{grad} = ${live(gb,2)}`],
+ fw:'默认拆图是为了省显存；如果你真的要对同一张图连续 backward 两次，必须传 retain_graph=True。'},
+
+{t:'为什么要先写 zero_grad()：梯度默认累加',on:['leaf','ops','fwd','bwd','grad'],code:['zg','bwd','upd'],inset:'curve',own:'zg',
+ cam:()=>PTV.fit(S,[B.dag,B.grad],PTV.dir(.04,.24,1)),
+ d:'连续点两次「2. backward()」或关闭「自动 zero_grad」再连跑 8 步：新算出的梯度不会覆盖旧梯度，而是往上累加！左上角对比同一套参数跑 8 步：清零梯度时损失从 3.24 稳稳缩到 0.0002；不清零时梯度滚雪球，第 4 步直接冲过头反弹到 3.66。',
+ f:()=>[{say:`第 0→4 步损失对比：清零 <b>3.24 → 0.013</b>，不清零 <b style="color:#FDA4AF">3.24 → 3.658</b>`},{say:`当前累加值：w.grad = <b>${fmt(gw,2)}</b>，b.grad = <b>${fmt(gb,2)}</b>`}],
+ fw:'第 13 讲里方远专门提醒：每一步反向传播前一定要调用 optimizer.zero_grad()。'},
+
+{t:'推理省显存：torch.no_grad() 与 detach()',on:ALL,code:['ng','det'],inset:'mem',own:'ng',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'前向建图要缓存每一层的中间激活，显存翻倍。验证和上线推理时根本不用反向传播，包一层 with torch.no_grad():，所有算子石碑都不建，右侧 8 层参考显存柱立刻从 4.50 MB 掉到 2.06 MB！只想剪断其中一根分支，用 u.detach() 即可。',
+ f:()=>[{say:`8 层网络显存估算：训练建图 <b>4.50 MB</b> vs no_grad <b>2.06 MB</b>`},{say:detachU?'<b>u.detach() 已剪断：</b>w.grad = 0.00，b.grad 仍收到 −3.60':'<b>完整计算图：</b>w 和 b 都会收到梯度'}],
+ fw:'第 12 层情感分析与 BERT 评估函数里，model.eval() 与 with torch.no_grad() 永远成对出现。'}
+];
+
+const EXPS={
+noZero:{t:'忘了 zero_grad() 跑 8 步',no:1,step:4,on:['leaf','ops','fwd','bwd','grad'],code:['zg','bwd','upd'],inset:'curve',own:'zg',
+ cam:()=>PTV.fit(S,[B.dag,B.grad],PTV.dir(.04,.24,1)),
+ d:'已关闭自动 zero_grad 并连跑 8 步（lr = 0.05）。看左上角橙色曲线：第 1 步 w.grad 从 −7.2 滚成 −10.8，惯性越来越猛，越过谷底一路震荡反弹；点一下打开自动 zero_grad 再跑 8 步，绿线 4 步就把损失压进 0.01。',
+ f:()=>[{say:`不清零第 4 步损失：<b style="color:#FDA4AF">${fmt(CURVE_NOZG[4].loss,3)}</b>（清零仅 <b>${fmt(CURVE_ZG[4].loss,3)}</b>）`},{say:`当前 w = <b>${fmt(w,3)}</b>，累加 w.grad = <b>${fmt(gw,2)}</b>`}],
+ fw:'想要用小显存模拟大 batch 时，才故意攒几步再清零（梯度累积）。'},
+
+twiceBwd:{t:'连调两次 backward() 炸图',no:2,step:3,on:['leaf','ops','fwd','bwd','grad','mem'],code:['bwd','ret'],own:'ret',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'刚刚已经执行完第 1 次 loss.backward()，中间算子石碑已半透明销毁释放显存。现在再点一次「2. backward()」，立刻复现 PyTorch 经典报错！打开 retain_graph=True 并重新前向，才能对同一张图连续求导两次。',
+ f:()=>[{say:`图状态：<b>${graphAlive?'存活（可反向）':'已销毁（再次 backward 会报错）'}</b>`},{say:`累计调用 backward：<b>${bwdCount} 次</b>，w.grad = <b>${fmt(gw,2)}</b>`}],
+ fw:'如果忘了释放旧计算图，循环跑几百轮显存就会线性上涨直到 OOM。'},
+
+noGrad:{t:'torch.no_grad() 与 u.detach()',no:3,step:5,on:ALL,code:['ng','det'],inset:'mem',own:'ng',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'右侧显存柱展示 8 层网络（width=256, batch=64）在训练建图与 no_grad 推理下的真实显存差距（4.50 MB vs 2.06 MB）。你也可以切换 u.detach()，观察乘积节点 u 的追踪线被剪断后，梯度只流进 b、不再流进 w。',
+ f:()=>[{say:`当前模式：<b>${noGrad?'with torch.no_grad()（零建图）':detachU?'u.detach()（截断 w 支路）':'完整 Autograd 建图'}</b>`},{say:`w.grad = <b>${fmt(gw,2)}</b>，b.grad = <b>${fmt(gb,2)}</b>`}],
+ fw:'第 9 层迁移微调和第 12 层测试集推理，靠的就是这两个开关省显存。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('imp','import torch');
+  add('leaf',`w = torch.tensor(${fmt(w,2)}, requires_grad=True)  # 叶子，开追踪`,'',0);
+  add('leaf',`b = torch.tensor(${fmt(b,2)}, requires_grad=True)  # 叶子，开追踪`,'',0);
+  add('leaf',`x, t = torch.tensor(${fmt(x,1)}), torch.tensor(${fmt(target,1)})`);
+  if(noGrad){
+    add('ng','with torch.no_grad():  # 关追踪：不建 grad_fn，显存省一半','',0);
+    add('ng',`    loss = (w * x + b - t) ** 2`,`# → ${fmt(R.loss,3)}（无 grad_fn）`,1);
+    return L;
+  }
+  add('fwd',detachU?'u = (w * x).detach()  # 剪断对 w 的追踪！':'u = w * x',`# → ${fmt(R.u,2)} (${detachU?'无 grad_fn':'MulBackward0'})`,1);
+  if(dynRelu)add('fwd','a = u if u > 0 else u * 0.0',`# 动态分支 → ${R.branch}`,1);
+  add('fwd','p = '+(dynRelu?'a':'u')+' + b;  e = p - t',`# → e = ${fmt(R.e,2)}`,1);
+  add('fwd','loss = e ** 2',`# → ${fmt(R.loss,3)} (PowBackward0)`,1);
+  if(autoZero)add('zg','w.grad = b.grad = None  # 清零旧梯度（等价 optimizer.zero_grad）');
+  else add('zg','# 注意：没有清零旧梯度！新梯度会直接累加到旧值上');
+  add('bwd',retainGraph?'loss.backward(retain_graph=True)':'loss.backward()',`# → w.grad=${fmt(gw,2)}, b.grad=${fmt(gb,2)}`,1);
+  if(retainGraph)add('ret','# 中间计算图保留在显存中，可再次 backward()');
+  add('upd','with torch.no_grad(): w -= 0.05 * w.grad; b -= 0.05 * b.grad');
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:900});
+  MV.view(S,'raised',{fov:30});
+
+  // 底层石台
+  MV.island(S,{group:'leaf',x:-4.2,y:-.8,z:0,w:2.2,d:3.4});
+  MV.island(S,{group:'ops',x:.2,y:-.8,z:0,w:6.4,d:2.4});
+  MV.island(S,{group:'mem',x:5.1,y:-.8,z:0,w:2.1,d:2.2});
+
+  // 叶子节点（w、b 套 wireframe 追踪壳；x、t 不套）
+  E.wWall=NV.wall(S,{id:'leaf',x:-4.4,y:1.5,rows:1,cols:1,cell:.78,mat:'vox',scale:2.5,label:'w',sub:'requires_grad=True'});
+  E.bWall=NV.wall(S,{id:'leaf',x:-4.4,y:.1,rows:1,cols:1,cell:.78,mat:'vox',scale:2.5,label:'b',sub:'requires_grad=True'});
+  E.xWall=NV.wall(S,{id:'leaf',x:-3.3,y:1.5,rows:1,cols:1,cell:.62,scale:3,label:'x',sub:'输入'});
+  E.tWall=NV.wall(S,{id:'leaf',x:-3.3,y:.1,rows:1,cols:1,cell:.62,scale:3,label:'t',sub:'目标'});
+  E.wCage=PTV.viewCage(S,{group:'leaf',x:-4.4,y:1.5,z:.2,w:.96,h:.96,d:.96,mode:'twice',wireColor:'#00F2A9',edgeColor:0x00F2A9});
+  E.bCage=PTV.viewCage(S,{group:'leaf',x:-4.4,y:.1,z:.2,w:.96,h:.96,d:.96,mode:'twice',wireColor:'#00F2A9',edgeColor:0x00F2A9});
+  [E.wCage.mesh,E.wCage.edges,E.bCage.mesh,E.bCage.edges].forEach(o=>{o.userData.nvManual=true});
+
+  // 动态算子石碑（u, p, e, L）
+  const ox=[-1.8,-.35,1.15,2.65];
+  E.uW=NV.wall(S,{id:'ops',x:ox[0],y:1.35,rows:1,cols:1,cell:.72,scale:4,label:'u = w·x',sub:'MulBackward0'});
+  E.pW=NV.wall(S,{id:'ops',x:ox[1],y:1.05,rows:1,cols:1,cell:.72,scale:4,label:'p = u+b',sub:'AddBackward0'});
+  E.eW=NV.wall(S,{id:'ops',x:ox[2],y:1.05,rows:1,cols:1,cell:.72,scale:4,label:'e = p−t',sub:'SubBackward0'});
+  E.lW=NV.wall(S,{id:'ops',x:ox[3],y:1.05,rows:1,cols:1,cell:.82,mat:'vox',kind:'mag',scale:5,label:'loss = e²',sub:'PowBackward0'});
+  E.graphTag=S.label('动态图已建立',[.4,2.45,.2],{group:'ops',cls:'ok'});
+
+  // .grad 累加槽（放在叶子下方）
+  E.gwWall=NV.wall(S,{id:'grad',x:-4.4,y:-1.65,rows:1,cols:1,cell:.74,scale:12,label:'w.grad',sub:'梯度槽'});
+  E.gbWall=NV.wall(S,{id:'grad',x:-3.1,y:-1.65,rows:1,cols:1,cell:.74,scale:12,label:'b.grad',sub:'梯度槽'});
+  E.gwLb=S.label('0.00',[-4.4,-1.65,.55],{group:'grad',cls:'num'});
+  E.gbLb=S.label('0.00',[-3.1,-1.65,.55],{group:'grad',cls:'num'});
+
+  // 前向连线（蓝）与反向 grad_fn 连线（品红）
+  E.fwdLinks=[
+    PTV.tube(S,'fwd',[V3(-4.0,1.5,.2),V3(-2.9,1.65,.2),V3(-2.15,1.35,.2)],0x38BDF8,.7,.026),
+    PTV.tube(S,'fwd',[V3(-3.0,1.5,.2),V3(-2.45,1.4,.2),V3(-2.15,1.35,.2)],0x38BDF8,.5,.02),
+    PTV.tube(S,'fwd',[V3(-1.45,1.35,.2),V3(-.9,1.2,.2),V3(-.7,1.05,.2)],0x38BDF8,.75,.026),
+    PTV.tube(S,'fwd',[V3(-4.0,.1,.2),V3(-1.8,.35,.2),V3(-.7,.95,.2)],0x38BDF8,.65,.024),
+    PTV.tube(S,'fwd',[V3(0,1.05,.2),V3(.8,1.05,.2)],0x38BDF8,.75,.026),
+    PTV.tube(S,'fwd',[V3(1.5,1.05,.2),V3(2.25,1.05,.2)],0x38BDF8,.75,.026)
+  ];
+  E.bwdLinks=[
+    PTV.tube(S,'bwd',[V3(2.25,.85,.3),V3(1.5,.85,.3)],0xF43F5E,.82,.028),
+    PTV.tube(S,'bwd',[V3(.8,.85,.3),V3(0,.85,.3)],0xF43F5E,.82,.028),
+    PTV.tube(S,'bwd',[V3(-.7,.85,.3),V3(-1.45,1.15,.3)],0xF43F5E,.82,.028),
+    PTV.tube(S,'bwd',[V3(-2.15,1.15,.3),V3(-3.5,-.2,.35),V3(-4.4,-1.25,.3)],0xF43F5E,.85,.03),
+    PTV.tube(S,'bwd',[V3(-.7,.75,.3),V3(-2.1,-.4,.35),V3(-3.1,-1.25,.3)],0xC084FC,.82,.028)
+  ];
+
+  // 右侧显存柱（参数 + 梯度 + 中间激活）
+  E.memBase=MV.pillar(S,{group:'mem',at:[4.65,-.8,0],size:.48,scale:5,maxH:2.8,kind:'mag',value:2.0});
+  E.memAct=MV.pillar(S,{group:'mem',at:[5.45,-.8,0],size:.48,scale:5,maxH:2.8,kind:'sign',value:2.5});
+  S.label('参数',[4.65,-1.2,.45],{group:'mem',cls:'sm'});
+  S.label('图+梯度',[5.45,-1.2,.45],{group:'mem',cls:'sm'});
+  E.memLb=S.label('4.50 MB',[5.05,2.45,0],{group:'mem',cls:'ac'});
+
+  B.leaf=PTV.b3(-5.5,-2.3,-1.2,2.5,-.8,.9);
+  B.dag=PTV.b3(-5.4,3.6,-1.1,2.9,-.8,.9);
+  B.grad=PTV.b3(-5.4,3.4,-2.4,2.7,-.8,.9);
+  B.all=PTV.b3(-5.5,6.3,-2.3,2.9,-.9,1.0);
+  S.box('all',{x:.4,y:.5,w:12.5,h:6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  R=evalDAG(w,b,x,target,detachU,dynRelu);
+  E.wWall.set([w]);E.bWall.set([b]);E.xWall.set([x]);E.tWall.set([target]);
+  E.uW.set([R.u]);E.pW.set([R.p]);E.eW.set([R.e]);E.lW.set([R.loss]);
+  E.gwWall.set([gw]);E.gbWall.set([gb]);
+  E.gwLb.el.textContent=fmt(gw,2);E.gbLb.el.textContent=fmt(gb,2);
+
+  // 追踪框随 noGrad 与 leaf 分组状态亮灭
+  const showCage=L3.vis('leaf')&&!noGrad;
+  E.wCage.mesh.visible=E.wCage.edges.visible=showCage;
+  E.bCage.mesh.visible=E.bCage.edges.visible=showCage;
+
+  // 算子石碑随图是否存活改变透明/标签
+  const opAlpha=noGrad?.25:graphAlive?1:.38;
+  [E.uW,E.pW,E.eW].forEach(q=>{q.mesh.scale.setScalar(graphAlive?1:.88)});
+  E.fwdLinks[2].setOpacity(detachU?.14:opAlpha*.75);
+  E.bwdLinks[2].setOpacity(detachU?.1:graphAlive?.82:.3);
+  E.bwdLinks[3].setOpacity(detachU?.1:graphAlive?.85:.3);
+  E.graphTag.el.textContent=noGrad?'torch.no_grad()：未建计算图':detachU?'u.detach()：已剪断 w 支路':graphAlive?'动态计算图存活（可 backward）':'图已销毁（释放中间显存）';
+  E.graphTag.el.className='lb '+(noGrad||!graphAlive?'err':'ok');
+
+  // 显存柱高度
+  const extraMem=noGrad?.062:graphAlive?2.5:2.0; // 训练图激活+梯度 vs 拆图留梯度 vs no_grad
+  E.memBase.set(2.0);E.memAct.set(extraMem);
+  E.memLb.el.textContent=`${fmt(2.0+extraMem,2)} MB`;
+}
+
+function ui(){
+  $('#sW').value=w;$('#oW').textContent=fmt(w,2);
+  $('#sB').value=b;$('#oB').textContent=fmt(b,2);
+  $('#sX').value=x;$('#oX').textContent=fmt(x,1);
+  $('#rLoss').textContent=fmt(R.loss,3);
+  $('#rGrad').textContent=`${fmt(gw,2)} / ${fmt(gb,2)}`;
+  $('#rGraph').textContent=noGrad?'无图 (no_grad)':graphAlive?'存活':'已销毁';
+  const totalMem=noGrad?2.062:graphAlive?4.50:4.00;
+  $('#rMem').textContent=`${fmt(totalMem,2)} MB`;
+  $('#tZero').classList.toggle('on',autoZero);
+  $('#tRetain').classList.toggle('on',retainGraph);
+  $('#tNoGrad').classList.toggle('on',noGrad);
+  $('#tDetach').classList.toggle('on',detachU);
+  $('#errBox').hidden=!errMsg;$('#errBox').textContent=errMsg;
+  $('#status').innerHTML=noGrad
+    ?'<b>推理模式：</b>torch.no_grad() 不记录任何 grad_fn，显存大幅降低。'
+    :detachU
+    ?'<b>支路截断：</b>u = (w * x).detach() 切断了回传给 w 的 grad_fn，但 b 仍正常更新。'
+    :`<b>第 ${stepCount} 步：</b>预测 p = ${fmt(R.p,2)}，目标 t = 3.0，误差 e = ${fmt(R.e,2)}。`;
+}
+
+function inset(k,svg,txt){
+  if(k==='curve'){
+    txt.innerHTML='8 步损失：<b style="color:#00F2A9">清零梯度</b> vs <b style="color:#F97316">忘了 zero_grad</b>';
+    PTV.chart(svg,{x:[0,7],y:[0,4],l:30,xt:[0,2,4,6,7],yt:[0,1,2,3,4],grid:1,
+      lines:[
+        {p:CURVE_ZG.map(d=>[d.step,d.loss]),c:'#00F2A9',w:2},
+        {p:CURVE_NOZG.map(d=>[d.step,d.loss]),c:'#F97316',w:2,dash:'4 2'}
+      ],
+      dots:hist.map(d=>({x:d.step,y:d.loss,c:autoZero?'#00F2A9':'#F43F5E',r:3}))
+    });
+  }else{
+    txt.innerHTML='8 层网络显存（MB）：<b style="color:#F97316">训练建图 4.50</b> vs <b style="color:#00F2A9">no_grad 2.06</b>';
+    PTV.chart(svg,{x:[0,2],y:[0,5],l:32,xt:[[.5,'训练建图'],[1.5,'no_grad']],yt:[0,2,4,5],grid:1,
+      bars:[{x0:.2,x1:.8,y:4.5,c:'#F97316'},{x0:1.2,x1:1.8,y:2.06,c:'#00F2A9'}]});
+  }
+}
+
+const OWN={
+  bwd:()=>`<div class="btns"><button type="button" class="pri" data-do="fwd">前向建图</button><button type="button" class="pri" data-do="bwd">点 backward()</button></div>`,
+  zg:()=>`<div class="btns"><button type="button" class="pri" data-do="runNoZero">关闭清零跑 8 步</button><button type="button" data-do="runZero">开启清零跑 8 步</button></div>`,
+  ret:()=>`<div class="btns"><button type="button" class="pri" data-do="bwd">再点一次 backward() 触发报错</button><button type="button" data-do="retOn">开 retain_graph 重建</button></div>`,
+  ng:()=>`<div class="btns"><button type="button" class="pri" data-do="ngToggle">${noGrad?'退出 no_grad()':'开启 torch.no_grad()'}</button><button type="button" data-do="detToggle">${detachU?'取消 detach()':'点 u.detach()'}</button></div>`
+};
+
+const L3=PTV.lesson({
+  n:3,steps:STEPS,exps:EXPS,groups:ALL,base:['leaf','ops','mem'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[2,4],hi:['grad_fn','zero_grad()','backward()'],note:{0:'requires_grad 挂上 grad_fn',2:'边算边搭动态计算图',4:'本层主角：清旧账、倒传梯度、释放图'}}),
+  enter(s,{exp}){
+    if(exp==='noZero'){resetState({autoZero:false});run8()}
+    else if(exp==='twiceBwd'){resetState({retainGraph:false,doBwd:true})}
+    else if(exp==='noGrad'){resetState({noGrad:true})}
+    else if(L3.is(1)||L3.is(2)){resetState({doBwd:false})}
+    else if(L3.is(3)||L3.is(0)){resetState({doBwd:true})}
+    else if(L3.is(4)){resetState({autoZero:false});run8()}
+    else if(L3.is(5)){resetState({noGrad:false,detachU:true,doBwd:true})}
+  }
+});
+
+$('#sW').addEventListener('input',e=>{w=+e.target.value;doForward(false)});
+$('#sB').addEventListener('input',e=>{b=+e.target.value;doForward(false)});
+$('#sX').addEventListener('input',e=>{x=+e.target.value;doForward(false)});
+$('#bFwd').addEventListener('click',()=>doForward(true));
+$('#bBwd').addEventListener('click',()=>doBackward(true));
+$('#bZero').addEventListener('click',()=>{gw=0;gb=0;errMsg='';L3.refresh(true)});
+$('#bStep').addEventListener('click',doStep);
+$('#bRun8').addEventListener('click',run8);
+$('#tZero').addEventListener('click',()=>{autoZero=!autoZero;L3.refresh(true)});
+$('#tRetain').addEventListener('click',()=>{retainGraph=!retainGraph;if(retainGraph&&!graphAlive&&!noGrad)doForward(false);else L3.refresh(true)});
+$('#tNoGrad').addEventListener('click',()=>{noGrad=!noGrad;graphAlive=!noGrad;errMsg='';L3.refresh(true)});
+$('#tDetach').addEventListener('click',()=>{detachU=!detachU;gw=0;gb=0;doForward(false);if(!noGrad)doBackward(true)});
+document.addEventListener('click',e=>{
+  const d=e.target.dataset.do;if(!d)return;
+  if(d==='fwd')doForward(true);
+  else if(d==='bwd')doBackward(true);
+  else if(d==='runNoZero'){autoZero=false;run8()}
+  else if(d==='runZero'){autoZero=true;run8()}
+  else if(d==='retOn'){retainGraph=true;doForward(true)}
+  else if(d==='ngToggle'){noGrad=!noGrad;graphAlive=!noGrad;errMsg='';L3.refresh(true)}
+  else if(d==='detToggle'){detachU=!detachU;noGrad=false;gw=0;gb=0;doForward(false);doBackward(true)}
+});
+L3.start();
+}
+</script>
+</body>
+</html>

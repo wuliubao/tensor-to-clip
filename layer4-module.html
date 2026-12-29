@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第4层 五步心跳与积木箱（nn.Module）</title>
+<meta name="description" content="把零散的张量、损失、优化器装进 nn.Module 积木箱，跑通整门课常驻的 5 行训练心跳：super().__init__() 坑、LinearModel 30 点真实训练、CrossEntropyLoss 契约、train/eval 切换与 state_dict 存档。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第4层：五步心跳与积木箱（<code>nn.Module</code>）</h1>
+<p>把零散的张量、损失和优化器装进一个能自动记账、能一键切换训练/推理、能存盘读盘的 <code>nn.Module</code>，你就拿到了贯穿全课的 <strong>5 行训练心跳</strong>。本页用第 14 讲 30 个点的 <code>LinearModel</code> 从零跑通完整闭环。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="MSE 损失下降曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#5FE3FF"></i>线框蓝图：nn.Module 参数登记箱 · <i style="background:var(--acc)"></i>拟合直线与当前心跳拍 · <i style="background:var(--pos)"></i><i style="background:var(--neg)"></i>数据与权重 · <i style="background:var(--res)"></i>optimizer.step() 更新</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>轮数 / 步数</span><output id="rEp">0 / 0</output></div>
+      <div class="big"><span>w / b（真实 2 / 3+噪声）</span><output id="rWB">−0.40 / 0.30</output></div>
+      <div><span>当前 MSE 损失</span><output id="rLoss">195.42</output></div>
+      <div><span>模式 / 已登记参数</span><output id="rMode">train() · 2 个</output></div>
+    </div>
+    <div>
+      <div class="btns">
+        <button type="button" class="pri" id="bBeat">走 1 拍心跳</button>
+        <button type="button" class="pri" id="bEp1">跑 1 轮</button>
+        <button type="button" id="bEp100">跑 100 轮</button>
+        <button type="button" id="bEp1000">跑到 1000 轮</button>
+        <button type="button" id="bReset">重来</button>
+      </div>
+      <div class="seg" role="group" aria-label="Batch 大小">
+        <span>batch_size</span>
+        <button type="button" data-bs="30" class="on">30（BGD 全量）</button>
+        <button type="button" data-bs="10">10（MBGD 3步/轮）</button>
+        <button type="button" data-bs="1">1（SGD 30步/轮）</button>
+      </div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="模型状态与存档">
+        <span>工程开关</span>
+        <button type="button" id="tReg" class="on">已注册 nn.Parameter</button>
+        <button type="button" id="tEval">model.eval()</button>
+        <button type="button" id="bSave">存 state_dict</button>
+        <button type="button" id="bLoad">读回权重</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>最上面是贯穿全课的 5 行训练心跳；下面复现第 14 讲 LinearModel，数字与 ref/layer4.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="nn.Module 与 5 行训练心跳 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>没注册的参数：训练 1000 轮纹丝不动（第 14 讲坑）</b>把权重塞进普通 Python list 而不是 nn.Parameter / nn.ModuleList（或者漏写 super().__init__()），optimizer.parameters() 拿不到它，损失停在 195.42 一动不动！</span><button type="button" data-try="unreg">设好这个场景</button></li>
+    <li><span><b>给 CrossEntropyLoss 提前套一次 softmax</b>PyTorch 的 CrossEntropyLoss 内部已经做了 log_softmax。如果自己先算一次 softmax 再喂进去，梯度强度直接从 −0.2144 压扁到 −0.1292，损失下限也抬高近 3 倍。</span><button type="button" data-try="doubleSm">设好这个场景</button></li>
+    <li><span><b>推理忘了关 model.train()（Dropout + BN 抖动）</b>给 6 个神经元加上 Dropout(0.5) 和 BatchNorm：留在 train() 模式连续预测 5 次，每次输出都不一样；点一下 model.eval() 立刻锁死稳定！</span><button type="button" data-try="evalTrap">设好这个场景</button></li>
+  </ol>
+  <p class="note">30 个训练点严格按第 14 讲规则生成（w=2, b=3, x∈[−10,10] 加 {0,1,2} 随机噪声，种子 42）；SGD(lr=1e-4, momentum=0.9, weight_decay=1e-2) 与 PyTorch 更新公式一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>5 行训练心跳</b><span>第9层海报分类、第10层猫分割、第12层 LSTM/BERT，骨架都是这 5 行，只换里面的模型和损失。</span></div>
+    <div><b>named_parameters()</b><span>第10层 UNet 会现场抓出“在 forward() 里现建 BatchNorm2d 导致参数失踪”的真实代码坑。</span></div>
+    <div><b>state_dict</b><span>第8层多卡 DDP 只允许 rank==0 存盘；第9层微调时弹出 _fc 键再 strict=False 加载预训练权重。</span></div>
+    <div><b>param_groups</b><span>第12层微调 BERT 时，靠参数分组给 bias 和 LayerNorm 单独关闭 weight_decay。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>调用模型写 model(x)，不要写 model.forward(x)</b>直接调 forward() 会跳过 PyTorch 挂载的前后置 hooks（如分布式 DDP 梯度同步钩子、可视化钩子），工程里一律用 model(x)。</div>
+    <div><b>损失值不是越小越好（第 11 讲思考题）</b>训练损失只是“经验风险”，压到 0 往往把噪声背死了；真正要小的是“经验风险 + 结构风险（如 weight_decay）”，并在验证集上验收。</div>
+    <div><b>batch_size 不是越大越好（第 13 讲思考题）</b>batch 太大不仅爆显存，还容易落进尖锐局部最优导致泛化变差；太小则单步梯度噪声大。通常按显存选 2 的幂（32 / 128 / 512）。</div>
+    <div><b>优先存 state_dict，少直接 torch.save(model)</b>整模型存档依赖 Python pickle 记录类路径，换了文件名或目录再 torch.load 极易报错；只存 state_dict 权重字典最稳妥。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer4.py 逐位一致的数据与 PyTorch SGD 引擎 ---------- */
+function randint(r,lo,hi){return lo+Math.floor(r()*(hi-lo+1))}
+const rngData=NV.rng(42);
+const XS=[...Array(30)].map(()=>randint(rngData,-10,10));
+const YS=XS.map(x=>2*x+3+randint(rngData,0,2));
+
+function mseGrad(xs,ys,w,b){
+  let l=0,gw=0,gb=0;const n=xs.length;
+  for(let i=0;i<n;i++){const e=w*xs[i]+b-ys[i];l+=e*e;gw+=2*e*xs[i];gb+=2*e}
+  return {loss:l/n,gw:gw/n,gb:gb/n};
+}
+function softmax(zs){const m=Math.max(...zs),ex=zs.map(z=>Math.exp(z-m)),s=ex.reduce((a,b)=>a+b,0);return ex.map(v=>v/s)}
+const LOGITS=[2.0,0.5,-1.0],P1=softmax(LOGITS),P2=softmax(P1);
+const CE_GOOD={loss:-Math.log(P1[0]),grad:P1.map((p,i)=>p-(i===0?1:0))};
+const dL_dp1=P2.map((p,i)=>p-(i===0?1:0));
+const dotP1=dL_dp1.reduce((s,v,i)=>s+v*P1[i],0);
+const CE_BAD={loss:-Math.log(P2[0]),grad:P1.map((p,i)=>p*(dL_dp1[i]-dotP1))};
+
+/* ---------- 状态 ---------- */
+let w=-.4,b=.3,vw=0,vb=0,epoch=0,steps=0,bs=30,beat=0;
+let registered=true,evalMode=false,missingSuper=false,savedSD=null,errMsg='';
+let dropRun=0,dropMask=[1,0,1,1,0,1],evalOut=0.82,lossHist=[];
+let S=null;const E={},B={};
+
+function resetTrain(opts={}){
+  w=-.4;b=.3;vw=0;vb=0;epoch=0;steps=0;beat=0;errMsg='';
+  bs=opts.bs||bs;registered=opts.registered!==undefined?opts.registered:true;
+  evalMode=!!opts.evalMode;missingSuper=!!opts.missingSuper;
+  if(missingSuper)errMsg='AttributeError: cannot assign parameters before Module.__init__() call';
+  lossHist=[{ep:0,loss:mseGrad(XS,YS,w,b).loss}];
+}
+
+function trainEpochs(k){
+  if(missingSuper){errMsg='AttributeError: cannot assign parameters before Module.__init__() call';L4.refresh(true);return}
+  errMsg='';
+  for(let e=0;e<k;e++){
+    if(registered){
+      for(let i=0;i<XS.length;i+=bs){
+        const bx=XS.slice(i,i+bs),by=YS.slice(i,i+bs);
+        const {gw,gb}=mseGrad(bx,by,w,b);
+        vw=.9*vw+(gw+.01*w);vb=.9*vb+(gb+.01*b);
+        w-=1e-4*vw;b-=1e-4*vb;steps++;
+      }
+    }else{steps+=Math.ceil(XS.length/bs)}
+    epoch++;
+    if(epoch<=20||epoch%10===0||e===k-1)lossHist.push({ep:epoch,loss:mseGrad(XS,YS,w,b).loss});
+  }
+  if(S&&registered){E.wBox.flash();E.bBox.flash()}
+  L4.refresh(true);
+}
+
+function pulseBeat(){
+  beat=(beat%5)+1;
+  if(beat===5){trainEpochs(1)}
+  else{
+    if(S){
+      S.clearSparks();
+      const map={1:[V3(-5.0,1.2,.2),V3(-1.3,1.2,.2),S.C.fwd],2:[V3(-1.3,1.2,.2),V3(1.6,1.2,.2),S.C.fwd],3:[V3(1.6,1.2,.2),V3(3.4,1.2,.2),S.C.ice],4:[V3(3.4,1.0,.3),V3(-.4,.6,.3),S.C.gP]};
+      const m=map[beat];if(m)S.spark(m[0],m[1],{color:m[2],dur:.65});
+    }
+    L4.refresh(true);
+  }
+}
+
+function probeDropout(){
+  dropRun++;
+  if(evalMode){dropMask=[1,1,1,1,1,1];evalOut=0.824}
+  else{
+    const r=NV.rng(100+dropRun*17);
+    dropMask=[0,1,2,3,4,5].map(()=>r()>.5?1:0);
+    const alive=dropMask.reduce((a,b)=>a+b,0);
+    evalOut=alive?(alive/6)*1.28+.12:0.05;
+  }
+  L4.refresh(true);
+}
+
+/* ---------- 步骤与小实验 ---------- */
+const ALL=['data','mod','opt','loss','vault'];
+const STEPS=[
+{t:'全程总览',on:ALL,code:['cls','loop'],
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'左边石台上是第 14 讲的 30 个训练点；中间线框蓝图箱是 nn.Module（LinearModel），里面装着自动登记的 weight 和 bias；右边是 MSELoss 与 SGD 优化器，外加底部的 state_dict 存档柜。按「走 1 拍心跳」，看 5 行代码如何驱动整套机器。',
+ f:()=>['\\hat{y} = w\\,x + b,\\qquad L = \\frac{1}{30}\\sum_{i=1}^{30}(\\hat{y}_i - y_i)^2',{say:`第 ${epoch} 轮：w = <b>${fmt(w,3)}</b>，b = <b>${fmt(b,3)}</b>，MSE = <b>${fmt(mseGrad(XS,YS,w,b).loss,2)}</b>`}],
+ fw:'从这一层开始，直到第 13 层 BART，整门课跑的都是这 5 行训练心跳。'},
+
+{t:'机器学习其实就那么几件事（加餐）',on:['data','mod','loss','opt'],code:['loop'],inset:'loss',own:'beat',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'方远在加餐里总结：训练模型本质就三样——模型结构（model）、损失函数（criterion）、优化方法（optimizer），外加数据按 batch 一批批送进来。30 个点如果 batch_size=10，1 轮 Epoch 恰好走 3 步 Step。',
+ f:()=>[`1\\text{ Epoch} = \\lceil 30 / ${bs} \\rceil = ${Math.ceil(30/bs)}\\text{ Steps}`,{say:`当前设定：batch_size = <b>${bs}</b>，已跑 <b>${epoch}</b> 轮（<b>${steps}</b> 步）`}],
+ fw:'换更大的 batch_size（如 30 vs 10），在左上角观察同样 1000 轮谁先压低误差。'},
+
+{t:'nn.Module 是个自动记账箱',on:['mod','opt'],code:['cls','reg'],own:'reg',
+ cam:()=>PTV.fit(S,[B.mod],PTV.dir(.06,.24,1)),
+ d:'继承 nn.Module 第一行必须写 super().__init__()。之后只要把权重包成 nn.Parameter（或子模块 nn.Linear / nn.Conv2d）挂在 self 下面，PyTorch 就会把它自动登进 named_parameters()，交给 optimizer 托管。',
+ f:()=>[{say:missingSuper?'<b style="color:#FDA4AF">漏写 super().__init__()：直接报 AttributeError！</b>':registered?'<b>已登记参数：</b>weight (1)、bias (1) → optimizer 全部接管':'<b style="color:#FDA4AF">普通 Python list：</b>named_parameters() 为空，训练 1000 轮权重纹丝不动！'}],
+ fw:'第 10 层 UNet 会现场揪出一个更隐蔽的同类坑：把 nn.BatchNorm2d 写进了 forward() 里面。'},
+
+{t:'PyTorch 损失函数的接口契约',on:['ceBox'],code:['ceGood','ceBad'],own:'ce',
+ cam:()=>PTV.fit(S,[B.ce],PTV.dir(.04,.24,1)),
+ d:'回归用 MSELoss；多分类用 CrossEntropyLoss。记住一个 PyTorch 铁律：CrossEntropyLoss 内部已经内置了 log_softmax，直接把原始打分 logits 喂进去就行！多手套一次 softmax，梯度立刻从 −0.214 压扁到 −0.129。',
+ f:()=>[`\\text{直接喂 logits：}\\ L=${live(CE_GOOD.loss,4)},\\ \\nabla z_0=${live(CE_GOOD.grad[0],4)}`,`\\text{多套 softmax：}\\ L=${fmt(CE_BAD.loss,4)},\\ \\nabla z_0=${fmt(CE_BAD.grad[0],4)}`],
+ fw:'第 12 层做 50+ 类新闻分类会换成 BCEWithLogitsLoss，同样内置了 sigmoid，直接喂 logits。'},
+
+{t:'optimizer 管参数，还能按组设衰减',on:['data','mod','opt','loss'],code:['opt','loop'],inset:'loss',own:'bs',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'optim.SGD(model.parameters(), lr=1e-4, momentum=0.9, weight_decay=1e-2) 不只存着参数引用，还替每个权重维护动量缓存 v。同样 1000 轮，batch_size=30（BGD）收在 MSE 0.98，batch_size=10（MBGD，每轮更新 3 次）能压到 0.72，非常贴近精确解！',
+ f:()=>['v \\leftarrow 0.9\\,v + (\\nabla L + 0.01\\,\\theta),\\qquad \\theta \\leftarrow \\theta - 10^{-4}\\,v',{say:`当前权重：w = <b>${fmt(w,3)}</b>，b = <b>${fmt(b,3)}</b>（OLS 基准 2.006 / 3.873）`}],
+ fw:'第 12 层微调 BERT 时，还会用 param_groups 给 bias 和 LayerNorm 单独设 weight_decay=0。'},
+
+{t:'model.train() vs model.eval()',on:['evalBox'],code:['ev0','ev1'],own:'ev',
+ cam:()=>PTV.fit(S,[B.ev],PTV.dir(.04,.22,1)),
+ d:'训练和推理有两个层表现完全不同：Dropout 训练时随机关掉一半神经元，推理时全开；BatchNorm 训练时算当前小批均值，推理时用全局滑动均值。所以验证和上线前，必须切到 model.eval()！',
+ f:()=>[{say:`当前状态：<b>${evalMode?'model.eval()（6 神经元全开，结果锁定）':'model.train()（Dropout 随机熄灯，每次结果都在抖）'}</b>`},{say:`第 ${dropRun} 次前向输出：<b>${fmt(evalOut,3)}</b>`}],
+ fw:'记住黄金搭档：评估与推理代码永远同时写 model.eval() 和 with torch.no_grad():。'},
+
+{t:'存档与读档：state_dict vs 整模型',on:['mod','vault'],code:['sv1','sv2'],own:'save',
+ cam:()=>PTV.fit(S,[B.vault],PTV.dir(.05,.24,1)),
+ d:'第 14 讲给出两种存盘法：方式一 torch.save(model.state_dict(), "m.pth") 只存一份干净的键值字典（官方推荐，换代码目录照样读）；方式二 torch.save(model, "m_arc.pth") 把类定义路径一起 pickle，挪文件就容易报错。',
+ f:()=>[{say:savedSD?`已存档 state_dict：<b>{"weight": ${fmt(savedSD.w,3)}, "bias": ${fmt(savedSD.b,3)}}</b>`:'点「存 state_dict」把当前学到的权重存进右侧保险柜，再重置后读回来！'}],
+ fw:'第 9 层加载 ImageNet 预训练模型时，就会手动删掉 state_dict 里的分类头键再加载。'}
+];
+
+const EXPS={
+unreg:{t:'未注册进 nn.Module 的参数',no:1,step:2,on:['data','mod','opt','loss'],code:['cls','reg'],inset:'loss',own:'reg',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'已经把权重放进普通 Python list 并跑满 1000 轮：因为没包装成 nn.Parameter，model.parameters() 返回空表，optimizer 根本不知道要更新谁，损失死死停在 195.42！切回 nn.Parameter 再跑 1000 轮立刻贴合散点。',
+ f:()=>[{say:`当前注册：<b>${registered?'已登记（2 个参数）':'<span style="color:#FDA4AF">未登记（0 个参数！）</span>'}</b>`},{say:`第 ${epoch} 轮 MSE：<b>${fmt(mseGrad(XS,YS,w,b).loss,2)}</b>`}],
+ fw:'多分支层请用 nn.ModuleList / nn.ModuleDict，永远不要用普通 Python list/dict 装网络层。'},
+
+doubleSm:{t:'CrossEntropyLoss 提前套 softmax',no:2,step:3,on:['ceBox'],code:['ceGood','ceBad'],own:'ce',
+ cam:()=>PTV.fit(S,[B.ce],PTV.dir(.04,.24,1)),
+ d:'同样输入 logits = [2.0, 0.5, −1.0]、正确类别 0：左边直接喂进 CrossEntropyLoss，损失 0.2413、梯度 −0.2144；右边多余套了一层 softmax 再喂，概率被二次挤平，损失暴涨到 0.7017，梯度被压扁到 −0.1292！',
+ f:()=>[`\\text{正确梯度：}[${CE_GOOD.grad.map(v=>fmt(v,3)).join(',\\ ')}]`,`\\text{套两层梯度：}[${CE_BAD.grad.map(v=>fmt(v,3)).join(',\\ ')}]`],
+ fw:'训练时直接输出 logits 喂 CrossEntropyLoss；只有推理展示给人类看百分比时，才在外面套 torch.softmax。'},
+
+evalTrap:{t:'推理忘了关 model.train()',no:3,step:5,on:['evalBox'],code:['ev0','ev1'],own:'ev',
+ cam:()=>PTV.fit(S,[B.ev],PTV.dir(.04,.22,1)),
+ d:'连续点「跑一次推理」：在 train() 模式下，6 个神经元每次随机熄灭一半，同一个输入蹦出完全不同的预测值！点一下切到 model.eval()，6 盏灯稳稳常亮，每次预测分毫不差。',
+ f:()=>[{say:`连续测试第 <b>${dropRun}</b> 次 · 模式：<b>${evalMode?'eval() 稳定':'train() 抖动'}</b>`},{say:`输出分数：<b>${fmt(evalOut,3)}</b>`}],
+ fw:'这就是「暗雷三」的一半：线上预测忽高忽低，先查推理脚本有没有漏掉 model.eval()。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  if(L4.is(3)||L4.is('doubleSm')){
+    add('ceGood','logits = torch.tensor([[2.0, 0.5, -1.0]], requires_grad=True)');
+    add('ceGood','target = torch.tensor([0])');
+    add('ceGood','loss = nn.CrossEntropyLoss()(logits, target)',`# 正确 → ${fmt(CE_GOOD.loss,4)}, grad[0]=${fmt(CE_GOOD.grad[0],4)}`,1);
+    add('ceBad','# 错误做法：提前套一层 softmax 再喂 CrossEntropyLoss');
+    add('ceBad','bad = nn.CrossEntropyLoss()(torch.softmax(logits, dim=1), target)',`# 压扁 → ${fmt(CE_BAD.loss,4)}, grad[0]=${fmt(CE_BAD.grad[0],4)}`,1);
+    return L;
+  }
+  if(L4.is(5)||L4.is('evalTrap')){
+    add('ev0','net = nn.Sequential(nn.Linear(4, 6), nn.BatchNorm1d(6), nn.Dropout(0.5))');
+    add('ev0',evalMode?'net.eval()  # 关掉 Dropout，BN 改用滑动统计量':'net.train() # Dropout 随机熄灯，同一输入每次结果不同！');
+    add('ev1','with torch.no_grad(): out = net(x)',`# 第 ${dropRun} 次输出 → ${fmt(evalOut,3)}`,1);
+    return L;
+  }
+  add('cls','class LinearModel(nn.Module):');
+  add('cls','    def __init__(self):');
+  add('reg',missingSuper?'        # 漏了 super().__init__() → AttributeError!':'        super().__init__()');
+  add('reg',registered?'        self.w = nn.Parameter(torch.tensor([-0.4]))':'        self.raw = [torch.tensor([-0.4], requires_grad=True)]  # 坑！未注册');
+  add('reg',registered?'        self.b = nn.Parameter(torch.tensor([0.3]))':'        # optimizer.parameters() 拿不到普通 list 里的张量！');
+  add('cls','    def forward(self, x): return self.w * x + self.b');
+  add('opt',`opt = torch.optim.SGD(model.parameters(), lr=1e-4, momentum=0.9, weight_decay=1e-2)`);
+  add('loop',`for ep in range(${Math.max(1,epoch)}):  # batch_size=${bs}`);
+  add('loop','    opt.zero_grad(); loss = nn.MSELoss()(model(x), y); loss.backward(); opt.step()',`# → w=${fmt(w,3)}, b=${fmt(b,3)}, L=${fmt(mseGrad(XS,YS,w,b).loss,2)}`,1);
+  if(L4.is(6)){
+    add('sv1','torch.save(model.state_dict(), "./linear_model.pth")  # 官方推荐');
+    add('sv2','m2 = LinearModel(); m2.load_state_dict(torch.load("./linear_model.pth")); m2.eval()');
+  }
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左台：第 14 讲 30 个点散点与实时拟合直线
+  MV.island(S,{group:'data',x:-4.5,y:-.7,z:0,w:4.2,d:3.4});
+  S.label('第 14 讲：30 个点 (w=2, b=3+噪声)',[-4.5,-1.25,1.85],{group:'data',cls:'sm'});
+  const ptGeo=new THREE.SphereGeometry(.09,12,10);
+  const ptMesh=new THREE.InstancedMesh(ptGeo,new THREE.MeshLambertMaterial({color:0x38BDF8}),XS.length);
+  ptMesh.frustumCulled=false;
+  const M=new THREE.Matrix4();
+  const mapX=x=>-4.5+(x/10)*1.75,mapY=y=>-.5+((y+20)/46)*2.8;
+  XS.forEach((xv,i)=>{M.makeTranslation(mapX(xv),mapY(YS[i]),.15);ptMesh.setMatrixAt(i,M)});
+  ptMesh.instanceMatrix.needsUpdate=true;S.add('data',ptMesh);
+  const lineMat=new THREE.MeshBasicMaterial({color:0x00F2A9});
+  E.fitLine=new THREE.Mesh(new THREE.BoxGeometry(1,.06,.06),lineMat);S.add('data',E.fitLine);
+
+  // 2) 中台：nn.Module wireframe 蓝图箱 + 参数立方体
+  MV.island(S,{group:'mod',x:-.2,y:-.7,z:0,w:3.2,d:2.6});
+  E.modCage=PTV.viewCage(S,{group:'mod',x:-.2,y:1.05,z:.1,w:2.75,h:2.45,d:1.4,mode:'frag',wireColor:'#5FE3FF',label:'nn.Module 积木箱 (LinearModel)'});
+  E.wBox=NV.wall(S,{id:'mod',x:-.8,y:1.1,rows:1,cols:1,cell:.78,mat:'vox',scale:3,label:'weight'});
+  E.bBox=NV.wall(S,{id:'mod',x:.45,y:1.1,rows:1,cols:1,cell:.78,mat:'vox',scale:4.5,label:'bias'});
+  E.regTag=S.label('parameters(): [weight, bias]',[-.2,-.2,.45],{group:'mod',cls:'ok'});
+
+  // 3) 右台：Loss 柱与 Optimizer 更新弧线
+  MV.island(S,{group:'opt',x:3.7,y:-.7,z:0,w:3.0,d:2.6});
+  E.lossWall=NV.wall(S,{id:'loss',x:3.1,y:1.15,rows:1,cols:1,cell:.82,mat:'vox',kind:'mag',scale:200,label:'MSELoss'});
+  E.optBox=PTV.viewCage(S,{group:'opt',x:4.45,y:1.15,z:.1,w:1.3,h:1.4,d:1.0,mode:'frag',wireColor:'#34D399',edgeColor:0x34D399,label:'SGD 优化器'});
+  E.regLink=PTV.tube(S,'opt',[V3(4.45,2.05,.15),V3(2.1,2.75,.25),V3(-.2,2.35,.15)],0x34D399,.82,.032);
+  PTV.tube(S,'data',[V3(-2.45,1.0,.15),V3(-1.6,1.0,.15)],0x38BDF8,.7,.026);
+  PTV.tube(S,'loss',[V3(1.2,1.15,.15),V3(2.6,1.15,.15)],0xF0F9FF,.7,.026);
+
+  // 4) 底部存档柜 state_dict
+  MV.island(S,{group:'vault',x:3.7,y:-.7,z:2.4,w:2.8,d:1.4});
+  E.vaultCage=PTV.viewCage(S,{group:'vault',x:3.7,y:.15,z:2.4,w:2.2,h:1.1,d:.95,mode:'frag',wireColor:'#00F2A9',edgeColor:0x00F2A9,label:'linear_model.pth (state_dict)'});
+  E.vaultLb=S.label('未存盘',[3.7,.15,2.95],{group:'vault',cls:'sm'});
+
+  // 5) 第 3 步专用：CrossEntropyLoss 正确 vs 双重 Softmax 对比墙
+  E.ceGoodW=NV.wall(S,{id:'ceBox',x:-2.3,y:1.0,rows:1,cols:3,cell:.78,scale:.5,label:'直接喂 logits 的梯度',sub:'Loss = 0.2413'});
+  E.ceBadW=NV.wall(S,{id:'ceBox',x:2.3,y:1.0,rows:1,cols:3,cell:.78,scale:.5,label:'先 softmax 再喂的梯度',sub:'Loss = 0.7017（梯度被压扁）'});
+  E.ceGoodW.set([CE_GOOD.grad]);E.ceBadW.set([CE_BAD.grad]);
+
+  // 6) 第 5 步专用：6 个 Dropout + BN 神经元
+  MV.island(S,{group:'evalBox',x:0,y:-.6,z:0,w:6.2,d:2.0});
+  E.dropW=NV.wall(S,{id:'evalBox',x:0,y:1.0,rows:1,cols:6,cell:.82,scale:1.2,label:'6 个带 Dropout(0.5) 的神经元',sub:'train() 随机熄灯 vs eval() 全亮锁定'});
+  E.dropLb=S.label('',[0,-.15,.5],{group:'evalBox',cls:'ac'});
+
+  B.all=PTV.b3(-6.8,5.6,-1.4,3.1,-1.6,3.2);
+  B.mod=PTV.b3(-2.1,5.4,-1.0,3.0,-1.2,1.2);
+  B.ce=PTV.b3(-4.2,4.2,-.4,2.6,-.4,.6);
+  B.ev=PTV.b3(-3.4,3.4,-.8,2.6,-.8,.9);
+  B.vault=PTV.b3(-1.8,5.4,-1.0,2.7,-1.0,3.2);
+  S.box('all',{x:-.4,y:.8,w:13,h:6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  const Lval=mseGrad(XS,YS,w,b).loss;
+  E.wBox.set([w]);E.bBox.set([b]);E.lossWall.set([Lval]);
+  // 更新拟合直线线段
+  const x0=-10,x1=10,p0=V3(mapX(x0),mapY(w*x0+b),.22),p1=V3(mapX(x1),mapY(w*x1+b),.22);
+  const d=p1.clone().sub(p0);
+  E.fitLine.position.copy(p0).add(p1).multiplyScalar(.5);
+  E.fitLine.scale.set(d.length(),1,1);
+  E.fitLine.rotation.z=Math.atan2(d.y,d.x);
+
+  // 注册状态视觉反馈
+  E.regLink.setColor(registered&&!missingSuper?0x34D399:0xF43F5E);
+  E.regLink.setOpacity(registered&&!missingSuper?.85:.25);
+  E.regTag.el.textContent=missingSuper?'报错：未调 super().__init__()':registered?'parameters(): [weight, bias]':'parameters(): []（空！未注册）';
+  E.regTag.el.className='lb '+(registered&&!missingSuper?'ok':'err');
+  E.vaultLb.el.textContent=savedSD?`w=${fmt(savedSD.w,3)}, b=${fmt(savedSD.b,3)}`:'未存盘';
+
+  // Dropout 神经元
+  E.dropW.set([dropMask.map(v=>v?1:0)]);
+  E.dropLb.el.textContent=evalMode?`model.eval() · 全部开启 · 输出锁定 ${fmt(evalOut,3)}`:`model.train() · 随机熄灯 · 输出抖动 ${fmt(evalOut,3)}`;
+  E.dropLb.el.className='lb '+(evalMode?'ok':'err');
+}
+function mapX(x){return -4.5+(x/10)*1.75}
+function mapY(y){return -.5+((Math.max(-22,Math.min(28,y))+20)/46)*2.8}
+
+function ui(){
+  const Lval=mseGrad(XS,YS,w,b).loss;
+  $('#rEp').textContent=`${epoch} / ${steps}`;
+  $('#rWB').textContent=`${fmt(w,3)} / ${fmt(b,3)}`;
+  $('#rLoss').textContent=fmt(Lval,2);
+  $('#rMode').textContent=`${evalMode?'eval()':'train()'} · ${registered&&!missingSuper?2:0} 个`;
+  $$('[data-bs]').forEach(q=>q.classList.toggle('on',+q.dataset.bs===bs));
+  $('#tReg').classList.toggle('on',registered&&!missingSuper);
+  $('#tEval').classList.toggle('on',evalMode);
+  $('#bLoad').disabled=!savedSD;
+  $('#errBox').hidden=!errMsg;$('#errBox').textContent=errMsg;
+  $('#status').innerHTML=beat
+    ?`<b>心跳第 ${'①②③④⑤'[beat-1]} 拍：</b>${['','for x, y in loader 搬出一批数据','pred = model(x) 向前算并搭图','loss = criterion(pred, y) 算出 MSE','zero_grad() 清账 + backward() 倒传梯度','optimizer.step() 按 SGD 动量更新 w, b'][beat]}。`
+    :`<b>LinearModel：</b>真实规律 y = 2x + 3 + 噪声，点「跑到 1000 轮」看参数收敛到 w ≈ 2.00。`;
+}
+
+function inset(k,svg,txt){
+  const maxEp=Math.max(50,epoch);
+  txt.innerHTML=`MSE 损失随轮数下降（当前 <b style="color:#00F2A9">${fmt(mseGrad(XS,YS,w,b).loss,2)}</b>）`;
+  PTV.chart(svg,{x:[0,maxEp],y:[0,205],l:34,xt:[0,Math.round(maxEp/2),maxEp],yt:[0,100,200],grid:1,
+    lines:[{p:lossHist.map(d=>[d.ep,d.loss]),c:registered?'#00F2A9':'#F43F5E',w:2}],
+    dots:lossHist.length?[{x:lossHist[lossHist.length-1].ep,y:lossHist[lossHist.length-1].loss,c:registered?'#00F2A9':'#F43F5E'}]:[]
+  });
+}
+
+const OWN={
+  beat:()=>`<div class="btns"><button type="button" class="pri" data-do="beat">走 1 拍心跳</button><button type="button" data-do="ep100">跑 100 轮</button></div>`,
+  reg:()=>`<div class="btns"><button type="button" class="pri" data-do="toggleReg">${registered?'改成普通 list（未注册）':'改回 nn.Parameter'}</button><button type="button" data-do="noSuper">删掉 super().__init__()</button></div>`,
+  ce:()=>`<div class="say" style="font-size:13px;color:var(--mute)">左侧 3 格是直接喂 logits 的梯度；右侧是多余套一次 softmax 后被压扁的梯度。</div>`,
+  bs:()=>`<div class="btns"><button type="button" class="pri" data-do="run1000">用当前 batch_size 跑到 1000 轮</button></div>`,
+  ev:()=>`<div class="btns"><button type="button" class="pri" data-do="probe">跑一次推理</button><button type="button" data-do="toggleEval">切到 ${evalMode?'train()':'eval()'}</button></div>`,
+  save:()=>`<div class="btns"><button type="button" class="pri" data-do="save1000">先练 500 轮并存档</button><button type="button" data-do="load">重置后读回权重</button></div>`
+};
+
+const L4=PTV.lesson({
+  n:4,steps:STEPS,exps:EXPS,
+  groups:[...ALL,'ceBox','evalBox'],base:['data','mod','opt','loss','vault','ceBox','evalBox'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({
+    mem:false,
+    lines:beat?[beat]:[2,3,4,5],
+    hi:beat?[['','loader','model(x)','criterion','backward()','optimizer.step()'][beat]]:['model(x)','criterion','zero_grad()','backward()','optimizer.step()'],
+    note:{2:'nn.Module 自动登记参数',3:'Loss 算标量差',4:'第3层 Autograd',5:'SGD / AdamW 改参数'}
+  }),
+  enter(s,{exp}){
+    if(exp==='unreg'){resetTrain({registered:false});trainEpochs(1000)}
+    else if(exp==='evalTrap'){evalMode=false;probeDropout()}
+    else if(exp==='doubleSm'){/* static compare */}
+    else if(L4.is(0)){resetTrain({registered:true});trainEpochs(50)}
+    else if(L4.is(5)){probeDropout()}
+  }
+});
+
+$('#bBeat').addEventListener('click',pulseBeat);
+$('#bEp1').addEventListener('click',()=>trainEpochs(1));
+$('#bEp100').addEventListener('click',()=>trainEpochs(100));
+$('#bEp1000').addEventListener('click',()=>{resetTrain({registered});trainEpochs(1000)});
+$$('[data-bs]').forEach(q=>q.addEventListener('click',()=>{bs=+q.dataset.bs;resetTrain({bs,registered});trainEpochs(100)}));
+$('#tReg').addEventListener('click',()=>{registered=!registered;missingSuper=false;resetTrain({registered});L4.refresh(true)});
+$('#tEval').addEventListener('click',()=>{evalMode=!evalMode;probeDropout()});
+$('#bSave').addEventListener('click',()=>{savedSD={w,b};L4.refresh(true)});
+$('#bLoad').addEventListener('click',()=>{if(!savedSD)return;w=savedSD.w;b=savedSD.b;errMsg='';L4.refresh(true)});
+document.addEventListener('click',e=>{
+  const d=e.target.dataset.do;if(!d)return;
+  if(d==='beat')pulseBeat();
+  else if(d==='ep100')trainEpochs(100);
+  else if(d==='toggleReg'){registered=!registered;missingSuper=false;resetTrain({registered});trainEpochs(200)}
+  else if(d==='noSuper'){missingSuper=!missingSuper;errMsg=missingSuper?'AttributeError: cannot assign parameters before Module.__init__() call':'';L4.refresh(true)}
+  else if(d==='run1000'){resetTrain({bs,registered:true});trainEpochs(1000)}
+  else if(d==='probe')probeDropout();
+  else if(d==='toggleEval'){evalMode=!evalMode;probeDropout()}
+  else if(d==='save1000'){resetTrain({registered:true});trainEpochs(500);savedSD={w,b};L4.refresh(true)}
+  else if(d==='load'){if(!savedSD)return;resetTrain({registered:true});w=savedSD.w;b=savedSD.b;L4.refresh(true)}
+});
+L4.start();
+}
+</script>
+</body>
+</html>
