@@ -1,4 +1,4 @@
-/* ptviz.js v0.1.0 — 「从一块内存到端到端训练」共享薄组件库
+/* ptviz.js v0.1.0 — 「从一个张量到 CLIP」共享薄组件库
  * 提供：3D 镜头取景、常驻 1 块内存 + 5 行心跳条、代码面板与复制、SVG 小图表、
  * 一维物理内存槽（memoryStrip）、wireframe 逻辑视图壳（viewCage）、有向弧管（tube）、
  * 一页课统一骨架（PTV.lesson）与路线导航（PTV.route）。

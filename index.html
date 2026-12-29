@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>从一块内存到端到端训练：PyTorch 工程可视化交互课</title>
+<title>从一个张量到 CLIP：PyTorch 工程可视化交互课</title>
 <meta name="description" content="参照极客时间《PyTorch 深度学习实战》（方远 32 讲）重排的 3D 可视化交互工程课：60 秒六画风开篇 + 1 块连续内存 + 5 行训练心跳 + 4 颗静默暗雷 + 14 层主线 + 汇总层 + 3 条支线。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -46,7 +46,7 @@
 </head>
 <body>
 <header class="band hero"><div class="in">
-  <h1>从一块内存到端到端训练</h1>
+  <h1>从一个张量到 CLIP</h1>
   <p class="lead">一套用 Three.js 做的 PyTorch 工程可视化交互课，参照极客时间方远《PyTorch 深度学习实战》（32 讲）重新规划，与「从 y = kx + b 到 Transformer」「从多臂老虎机到 RLHF」「从一枚硬币到概率图」互补不重样。拖动下方滑块走完 6 站，60 秒看懂 6 套画风与整门课脉络：</p>
 
   <!-- 60 秒六画风交互开篇（第1-5站深空舞台 + 第6站独立 pomo 宣纸画幅） -->
@@ -79,7 +79,7 @@
     <a href="branch2-debug.html">支线2：8 关真 Bug 抓虫靶场</a>
     <a href="branch3-clip.html">支线3：CLIP 零样本与基础模型</a>
     <a href="branch1-env.html">支线1：GPU 环境排障</a>
-    <a href="https://github.com/wuliubao/bytes-to-model/blob/main/docs/plan.md" target="_blank" rel="noopener">完整方案 docs/plan.md</a>
+    <a href="https://github.com/wuliubao/tensor-to-clip/blob/main/docs/plan.md" target="_blank" rel="noopener">完整方案 docs/plan.md</a>
   </div>
   <div class="five-wrap"><div class="five" id="heroFive"></div></div>
 </div></header>
@@ -112,7 +112,7 @@
     <p>全课 18 个交互学习页已全部贯通并完成 Python↔JS 数值对数校验，点击任意一层或支线即可开始交互实验。</p>
     <div class="crs" id="route"></div>
   </div>
-  <p class="note" style="margin-top:28px;padding-top:16px;border-top:1px solid var(--bd)">共建署名：主作者 <a href="https://github.com/wuliubao" target="_blank" rel="noopener" style="color:var(--acc)">wuliubao</a> · AI 共同作者 Antigravity (Gemini) · <a href="https://github.com/wuliubao/bytes-to-model" target="_blank" rel="noopener" style="color:var(--ink)">GitHub 仓库</a></p>
+  <p class="note" style="margin-top:28px;padding-top:16px;border-top:1px solid var(--bd)">共建署名：主作者 <a href="https://github.com/wuliubao" target="_blank" rel="noopener" style="color:var(--acc)">wuliubao</a> · AI 共同作者 Antigravity (Gemini) · <a href="https://github.com/wuliubao/tensor-to-clip" target="_blank" rel="noopener" style="color:var(--ink)">GitHub 仓库</a></p>
 </div></section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -285,7 +285,7 @@ function ensurePomo(){
   inkRend.render(inkScene,inkCam);
 }
 function paintStop6(){
-  if(ink)ink.paint(inkScene,inkCam,{free:0.68,dense:0.04,light:0.76,seed:inkSeed,words:'猫九成九 差评八成九',sign:'从一块内存到端到端训练',chop:'火炬'});
+  if(ink)ink.paint(inkScene,inkCam,{free:0.68,dense:0.04,light:0.76,seed:inkSeed,words:'猫九成九 差评八成九',sign:'从一个张量到 CLIP',chop:'火炬'});
 }
 
 function goStop(idx){

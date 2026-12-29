@@ -1,4 +1,4 @@
-/* ptviz/route.js — 「从一块内存到端到端训练」整条路线，首页与各层共用。做好一层就给它填上 href */
+/* ptviz/route.js — 「从一个张量到 CLIP」整条路线，首页与各层共用。 */
 window.PT_ROUTE=[
  {h:'第一段：张量地基（底层内存与变形）',c:'#38BDF8',items:[
   {n:0,t:'一块内存',q:'同样 24 个字节，怎么既能当小数又能换形状、沿着轴压扁？',d:'Storage、dtype 字节错位坑、C/F 变形、axis 坍缩、tensor vs Tensor',l:'《PyTorch 实战》第 01、02、04 讲',href:'layer0-memory.html'},

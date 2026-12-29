@@ -1,4 +1,4 @@
-/* ptviz.css — 「从一块内存到端到端训练」各页共用样式，加载在 nnviz.css 之后 */
+/* ptviz.css — 「从一个张量到 CLIP」各页共用样式，加载在 nnviz.css 之后 */
 
 /* 常驻 1 块内存 + 5 行训练心跳条：放在代码面板顶上 */
 .five{padding:10px 16px 11px;border-bottom:1px solid var(--bd);background:rgba(0,242,169,.035);display:grid;gap:2px}

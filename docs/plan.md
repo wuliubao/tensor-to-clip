@@ -1,4 +1,4 @@
-# 从一块内存到端到端训练：PyTorch 工程可视化交互学习方案
+# 从一个张量到 CLIP：PyTorch 工程可视化交互学习方案
 
 > 参照专栏：极客时间《PyTorch 深度学习实战》（方远，共 32 讲）  
 > 共建署名：主作者 [wuliubao](https://github.com/wuliubao) · AI 共同作者 Antigravity (Gemini)  
@@ -18,7 +18,7 @@
 | `kxb-to-transformer` | 大模型背后的数学函数怎么复合出来？ | `y = kx + b` → 点积 → 矩阵变换 → MLP 空间折叠与链式法则 → Transformer 数学结构 |
 | `bandit-to-rlhf` | 智能体怎么靠试错与奖励学会决策？ | 老虎机 → MDP → DP/MC/TD → Q-learning/DQN → PPO/RLHF/DPO/GRPO |
 | `coin-to-graph` | 机器学习怎么从数据猜规律、管不确定性？ | 贝叶斯/回归/正则/ROC/SVM/树/集成/概率图 + 支线（优化器下山轨迹、CNN 图章直觉、RNN 门控直觉、迁移直觉） |
-| **本课（建议仓名 `bytes-to-model`）** | **一块内存里的数字，怎么在 PyTorch 里走完一条工业级深度学习流水线？** | **内存布局与视图、Autograd 动态计算图引擎、`nn.Module` 与 `state_dict`、`Dataset/DataLoader` 流水线、卷积算子工程参数、训练监控与排错、单机多卡 DP/DDP、CV/NLP 五大端到端工程实战** |
+| **本课（`tensor-to-clip`）** | **一个张量里的数字，怎么在 PyTorch 里走完一条工业级深度学习流水线，一路合流到多模态 CLIP？** | **内存布局与视图、Autograd 动态计算图引擎、`nn.Module` 与 `state_dict`、`Dataset/DataLoader` 流水线、卷积算子工程参数、训练监控与排错、单机多卡 DP/DDP、CV/NLP 五大端到端工程实战与 CLIP 零样本** |
 
 全课同样独立完整：没看过前三门课的人照样能顺畅读完；看过前三门课的人，会在每一层看到“算法原理落地到 PyTorch 工程里真正长什么样、最容易在哪儿静默翻车”。
 
@@ -767,7 +767,7 @@ labels[labels == model.config.pad_token_id] = -100              # CrossEntropyLo
 ### 2. 建议工程目录结构（对齐 `coin-to-graph`）
 
 ```text
-bytes-to-model/
+tensor-to-clip/
 ├── index.html                  # 首页：6 站开场（6 套画风全亮相）+ 5 行心跳 + 路线图
 ├── layer0-memory.html          # 第0层：一块内存
 ├── layer1-view.html            # 第1层：换壳不搬家（Stride/视图/暗雷一）

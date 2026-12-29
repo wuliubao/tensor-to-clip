@@ -1,13 +1,13 @@
-# 从一块内存到端到端训练（bytes-to-model）
+# 从一个张量到 CLIP（tensor-to-clip）
 
 一套用 three.js 做的 PyTorch 工程可视化交互课，参照极客时间《PyTorch 深度学习实战》（方远，共 32 讲）重新规划，和另外三门课保持独立完整且互补不重样：
 
-在线看：https://wuliubao.github.io/bytes-to-model/
+在线看：https://wuliubao.github.io/tensor-to-clip/
 
 - [从 y = kx + b 到 Transformer](https://github.com/wuliubao/kxb-to-transformer)：数学函数复合直觉
 - [从多臂老虎机到 RLHF](https://github.com/wuliubao/bandit-to-rlhf)：强化学习决策脉络
 - [从一枚硬币到概率图](https://github.com/wuliubao/coin-to-graph)：机器学习与概率图直觉
-- **本课（`bytes-to-model`）**：PyTorch 底层内存、Autograd 动态图、`nn.Module`、数据流水线、训练监控、多卡分布式与 CV/NLP 实战工程
+- **本课（`tensor-to-clip`）**：PyTorch 底层内存、Autograd 动态图、`nn.Module`、数据流水线、训练监控、多卡分布式与 CV/NLP 实战工程
 
 整门课围绕**「1 块连续内存 + 5 行训练心跳」**展开，每一层只回答一个工程问题、只换一两个零件：
 
@@ -27,25 +27,25 @@ for x, y in loader:                        # ① 搬数据：原图/句子 → �
 
 | 层 | 页面 | 这一层加了什么 | 对应原专栏 |
 | --- | --- | --- | --- |
-| 首页 | [index.html](https://wuliubao.github.io/bytes-to-model/) | **60 秒六画风交互开篇（含独立 `pomo` 宣纸第 6 站）**、5 行心跳、4 颗暗雷预告与完整路线图 | 全课 |
-| 第 0 层 | [layer0-memory.html](https://wuliubao.github.io/bytes-to-model/layer0-memory.html) | 一块内存：`Storage`、`dtype` 字节错位坑、`C`/`F` 变形、`axis` 沿轴坍缩、`torch.tensor` vs `Tensor` | 01、02、04 讲 |
-| 第 1 层 | [layer1-view.html](https://wuliubao.github.io/bytes-to-model/layer1-view.html) | 换壳不搬家：`stride`、连续性与 `view`/`reshape`、浅拷贝人像事故、**暗雷一（RGB vs BGR 98.5%→2.0%）** | 03、04 讲 |
-| 第 2 层 | [layer2-reshape.html](https://wuliubao.github.io/bytes-to-model/layer2-reshape.html) | 张量变形记：`unsqueeze`/`squeeze`、`cat` vs `stack`、`chunk` 向上取整 vs `split`、`masked_select`、`argsort` | 03、05 讲 |
-| 第 3 层 | [layer3-autograd.html](https://wuliubao.github.io/bytes-to-model/layer3-autograd.html) | 会记账的张量：Autograd 动态计算图、`requires_grad`、`grad_fn`、`zero_grad()`、`retain_graph`、`detach()` 与 `no_grad()` | 04、12 讲 |
-| 第 4 层 | [layer4-module.html](https://wuliubao.github.io/bytes-to-model/layer4-module.html) | 五步心跳与积木箱：常驻 5 行心跳、`nn.Module` 参数树、第 14 讲 `LinearModel`、`CrossEntropyLoss`、`train/eval`、`state_dict` | 11、13、14 讲、加餐 |
-| 第 5 层 | [layer5-loader.html](https://wuliubao.github.io/bytes-to-model/layer5-loader.html) | 数据流水线：`Dataset`/`DataLoader`、`ToTensor`/`Normalize`、**暗雷二（长海报 `Resize(224)` 裁切坑）**、`make_grid` | 06、07、08 讲 |
-| 第 6 层 | [layer6-conv.html](https://wuliubao.github.io/bytes-to-model/layer6-conv.html) | 卷积算子家族：4D 形状与 `same` 约束、DW+PW 深度可分离省 8.4× 算力、空洞卷积感受野、`ConvTranspose2d` | 09、10、19 讲 |
-| 第 7 层 | [layer7-monitor.html](https://wuliubao.github.io/bytes-to-model/layer7-monitor.html) | 训练仪表盘：TensorBoard 离线平滑 vs Visdom 500 轮后期压扁、4 大训练病症盲测、`add_image` CHW/HWC 错位 | 11、15 讲 |
-| 第 8 层 | [layer8-ddp.html](https://wuliubao.github.io/bytes-to-model/layer8-ddp.html) | 一块卡不够用：`.to(device)`、DP 0 号卡 OOM 瓶颈 vs DDP 四进程 `DistributedSampler` + Ring All-Reduce、`NCCL/gloo/MPI` | 16 讲 |
-| 第 9 层 | [layer9-classify.html](https://wuliubao.github.io/bytes-to-model/layer9-classify.html) | 实战一图像分类：VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、`pop('_fc')` 换头微调、10 张海报验证集 P/R 阈值与 badcase 日志 | 08、14、17、18 讲 |
-| 第 10 层 | [layer10-segment.html](https://wuliubao.github.io/bytes-to-model/layer10-segment.html) | 实战二图像分割：UNet 4 座跳跃桥拆桥对比、Soft DiceLoss 与 5% 小前景陷阱、**暗雷三（第 20 讲 `forward()` 现建 `BatchNorm2d` 抓虫）** | 19、20 讲 |
-| 第 11 层 | [layer11-text.html](https://wuliubao.github.io/bytes-to-model/layer11-text.html) | 让文字进张量：`jieba` 分词、词袋失序、NLTK TF-IDF 与“股价像火箭”陷阱、`nn.Embedding` 语义空间与 `8.33 ln N`、`pack_padded` | 21、22、23 讲、答疑 |
-| 第 12 层 | [layer12-lstm-bert.html](https://wuliubao.github.io/bytes-to-model/layer12-lstm-bert.html) | 实战三/四文本分类：双向 LSTM 复现 `('neg', 0.8874)` 与否定翻转 vs 多语言 BERT、**暗雷四上（漏 `attention_mask` 偷走 60% 注意力）**、`AdamW no_decay` | 22、23、24 讲、答疑 |
-| 第 13 层 | [layer13-bart.html](https://wuliubao.github.io/bytes-to-model/layer13-bart.html) | 实战五自动摘要：CNN 新闻 ROUGE-1/2/L、BART 拆开 `pipeline` 到 `generate()`、**暗雷四下（`labels=-100`）**、Scaling Laws + **独立 `pomo` 泼墨画卷收束** | 25 讲、加餐《基础模型》 |
-| 汇总层 | [summary.html](https://wuliubao.github.io/bytes-to-model/summary.html) | PyTorch 工程全图：14 座工程石岛地图、**7 项目 5 行换零件控制台**、**4 颗静默暗雷排雷台**、选型决策树、答疑 API 速查与「五个保持」 | 全课、答疑篇、结束语 |
-| 支线 1 | [branch1-env.html](https://wuliubao.github.io/bytes-to-model/branch1-env.html) | 环境与 GPU 排障实验室：4 层供电栈诊断 `cuda.is_available()`、`nvidia-smi`、Docker `--gpus all` 与 `CUDA_VISIBLE_DEVICES` 重映射 | 01、16 讲 |
-| 支线 2 | [branch2-debug.html](https://wuliubao.github.io/bytes-to-model/branch2-debug.html) | PyTorch 抓虫靶场：专栏与答疑篇 **8 个真实报错 / 静默 Bug** 点行排雷闯关 | 答疑篇、02–20 讲 |
-| 支线 3 | [branch3-clip.html](https://wuliubao.github.io/bytes-to-model/branch3-clip.html) | 多模态与基础模型跃迁：CLIP 图文双塔 `6×6` 余弦热力图、零样本中文提示词分类与 Scaling Laws 三旋钮 | 加餐《基础模型》、结束语 |
+| 首页 | [index.html](https://wuliubao.github.io/tensor-to-clip/) | **60 秒六画风交互开篇（含独立 `pomo` 宣纸第 6 站）**、5 行心跳、4 颗暗雷预告与完整路线图 | 全课 |
+| 第 0 层 | [layer0-memory.html](https://wuliubao.github.io/tensor-to-clip/layer0-memory.html) | 一块内存：`Storage`、`dtype` 字节错位坑、`C`/`F` 变形、`axis` 沿轴坍缩、`torch.tensor` vs `Tensor` | 01、02、04 讲 |
+| 第 1 层 | [layer1-view.html](https://wuliubao.github.io/tensor-to-clip/layer1-view.html) | 换壳不搬家：`stride`、连续性与 `view`/`reshape`、浅拷贝人像事故、**暗雷一（RGB vs BGR 98.5%→2.0%）** | 03、04 讲 |
+| 第 2 层 | [layer2-reshape.html](https://wuliubao.github.io/tensor-to-clip/layer2-reshape.html) | 张量变形记：`unsqueeze`/`squeeze`、`cat` vs `stack`、`chunk` 向上取整 vs `split`、`masked_select`、`argsort` | 03、05 讲 |
+| 第 3 层 | [layer3-autograd.html](https://wuliubao.github.io/tensor-to-clip/layer3-autograd.html) | 会记账的张量：Autograd 动态计算图、`requires_grad`、`grad_fn`、`zero_grad()`、`retain_graph`、`detach()` 与 `no_grad()` | 04、12 讲 |
+| 第 4 层 | [layer4-module.html](https://wuliubao.github.io/tensor-to-clip/layer4-module.html) | 五步心跳与积木箱：常驻 5 行心跳、`nn.Module` 参数树、第 14 讲 `LinearModel`、`CrossEntropyLoss`、`train/eval`、`state_dict` | 11、13、14 讲、加餐 |
+| 第 5 层 | [layer5-loader.html](https://wuliubao.github.io/tensor-to-clip/layer5-loader.html) | 数据流水线：`Dataset`/`DataLoader`、`ToTensor`/`Normalize`、**暗雷二（长海报 `Resize(224)` 裁切坑）**、`make_grid` | 06、07、08 讲 |
+| 第 6 层 | [layer6-conv.html](https://wuliubao.github.io/tensor-to-clip/layer6-conv.html) | 卷积算子家族：4D 形状与 `same` 约束、DW+PW 深度可分离省 8.4× 算力、空洞卷积感受野、`ConvTranspose2d` | 09、10、19 讲 |
+| 第 7 层 | [layer7-monitor.html](https://wuliubao.github.io/tensor-to-clip/layer7-monitor.html) | 训练仪表盘：TensorBoard 离线平滑 vs Visdom 500 轮后期压扁、4 大训练病症盲测、`add_image` CHW/HWC 错位 | 11、15 讲 |
+| 第 8 层 | [layer8-ddp.html](https://wuliubao.github.io/tensor-to-clip/layer8-ddp.html) | 一块卡不够用：`.to(device)`、DP 0 号卡 OOM 瓶颈 vs DDP 四进程 `DistributedSampler` + Ring All-Reduce、`NCCL/gloo/MPI` | 16 讲 |
+| 第 9 层 | [layer9-classify.html](https://wuliubao.github.io/tensor-to-clip/layer9-classify.html) | 实战一图像分类：VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、`pop('_fc')` 换头微调、10 张海报验证集 P/R 阈值与 badcase 日志 | 08、14、17、18 讲 |
+| 第 10 层 | [layer10-segment.html](https://wuliubao.github.io/tensor-to-clip/layer10-segment.html) | 实战二图像分割：UNet 4 座跳跃桥拆桥对比、Soft DiceLoss 与 5% 小前景陷阱、**暗雷三（第 20 讲 `forward()` 现建 `BatchNorm2d` 抓虫）** | 19、20 讲 |
+| 第 11 层 | [layer11-text.html](https://wuliubao.github.io/tensor-to-clip/layer11-text.html) | 让文字进张量：`jieba` 分词、词袋失序、NLTK TF-IDF 与“股价像火箭”陷阱、`nn.Embedding` 语义空间与 `8.33 ln N`、`pack_padded` | 21、22、23 讲、答疑 |
+| 第 12 层 | [layer12-lstm-bert.html](https://wuliubao.github.io/tensor-to-clip/layer12-lstm-bert.html) | 实战三/四文本分类：双向 LSTM 复现 `('neg', 0.8874)` 与否定翻转 vs 多语言 BERT、**暗雷四上（漏 `attention_mask` 偷走 60% 注意力）**、`AdamW no_decay` | 22、23、24 讲、答疑 |
+| 第 13 层 | [layer13-bart.html](https://wuliubao.github.io/tensor-to-clip/layer13-bart.html) | 实战五自动摘要：CNN 新闻 ROUGE-1/2/L、BART 拆开 `pipeline` 到 `generate()`、**暗雷四下（`labels=-100`）**、Scaling Laws + **独立 `pomo` 泼墨画卷收束** | 25 讲、加餐《基础模型》 |
+| 汇总层 | [summary.html](https://wuliubao.github.io/tensor-to-clip/summary.html) | PyTorch 工程全图：14 座工程石岛地图、**7 项目 5 行换零件控制台**、**4 颗静默暗雷排雷台**、选型决策树、答疑 API 速查与「五个保持」 | 全课、答疑篇、结束语 |
+| 支线 1 | [branch1-env.html](https://wuliubao.github.io/tensor-to-clip/branch1-env.html) | 环境与 GPU 排障实验室：4 层供电栈诊断 `cuda.is_available()`、`nvidia-smi`、Docker `--gpus all` 与 `CUDA_VISIBLE_DEVICES` 重映射 | 01、16 讲 |
+| 支线 2 | [branch2-debug.html](https://wuliubao.github.io/tensor-to-clip/branch2-debug.html) | PyTorch 抓虫靶场：专栏与答疑篇 **8 个真实报错 / 静默 Bug** 点行排雷闯关 | 答疑篇、02–20 讲 |
+| 支线 3 | [branch3-clip.html](https://wuliubao.github.io/tensor-to-clip/branch3-clip.html) | 多模态与基础模型跃迁：CLIP 图文双塔 `6×6` 余弦热力图、零样本中文提示词分类与 Scaling Laws 三旋钮 | 加餐《基础模型》、结束语 |
 
 ## 6 套画风与组件库
 
