@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 汇总层：PyTorch 工程全图（14 岛地图、5 行控制台与 4 颗暗雷排雷台）</title>
+<meta name="description" content="全课汇总层：14 座 PyTorch 工程石岛 3D 全景地图、5 行训练心跳一键换零件控制台（7 大专栏真实项目）、4 颗静默暗雷互动排雷台、交互选型决策树与答疑高频 API 速查表。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+<style>
+.mine-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
+@media(max-width:780px){.mine-grid{grid-template-columns:minmax(0,1fr)}}
+.mine-card{border:1px solid var(--bd);border-left:4px solid var(--neg);border-radius:12px;background:var(--hud);padding:16px 18px;transition:border-color .25s,background .25s}
+.mine-card.safe{border-left-color:var(--acc);background:rgba(0,242,169,.045)}
+.mine-hd{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.mine-hd b{color:var(--ink);font-size:16px}
+.mine-tag{font:12px/1.4 "JetBrains Mono",monospace;padding:2px 8px;border-radius:99px;background:rgba(244,63,94,.16);color:#FDA4AF}
+.mine-card.safe .mine-tag{background:rgba(0,242,169,.16);color:var(--acc)}
+.mine-code{font:12px/1.6 "JetBrains Mono",monospace;background:#070D19;border:1px solid var(--bd);border-radius:8px;padding:9px 11px;margin:9px 0;color:#CBD5E1;overflow-x:auto;white-space:pre}
+.mine-card.safe .mine-code{border-color:rgba(0,242,169,.35);color:#A7F3D0}
+.mine-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.mine-act button{padding:6px 12px;border-radius:8px;border:1px solid var(--bd);background:#111B2E;color:var(--ink);cursor:pointer;font-size:13px;font-weight:600}
+.mine-act button.pri{background:var(--acc);color:#04101F;border-color:var(--acc)}
+.mine-act a{font-size:13px;color:var(--acc);text-decoration:none;margin-left:auto}
+.tree-box{border:1px solid var(--bd);border-radius:12px;background:var(--hud);padding:18px 20px;margin-top:14px}
+.tree-out{margin-top:14px;padding:14px 16px;border-radius:10px;border:1px solid rgba(0,242,169,.35);background:rgba(0,242,169,.05);display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.tree-out div b{display:block;font-size:12px;color:var(--acc);font-family:"JetBrains Mono",monospace;margin-bottom:3px}
+.tree-out div span{font-size:14px;color:var(--ink);line-height:1.5}
+.cheat{width:100%;border-collapse:collapse;margin-top:14px;font-size:13.5px}
+.cheat th,.cheat td{border:1px solid var(--bd);padding:9px 12px;text-align:left;vertical-align:top;line-height:1.55}
+.cheat th{background:rgba(56,189,248,.08);color:var(--ink);font-weight:600}
+.cheat td code{color:var(--acc);font-family:"JetBrains Mono",monospace;font-size:12.5px}
+.keep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:14px}
+.keep-card{border:1px solid var(--bd);border-radius:10px;background:var(--hud);padding:14px 16px}
+.keep-card b{display:block;color:var(--acc);margin-bottom:5px;font-size:15px}
+.keep-card p{margin:0;color:var(--mute);font-size:13.5px;line-height:1.6}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>汇总层：PyTorch 工程全图（14 座工程石岛 · 5 行换零件 · 4 颗暗雷排雷台）</h1>
+<p>走完第 0 到第 13 层，现在把整门课 32 讲的工程零件铺在一张全景地图上：在 <strong>「5 行心跳控制台」</strong> 一键切换专栏 7 大真实项目，在 <strong>「4 颗暗雷排雷台」</strong> 逐一演练排雷，再用 <strong>「选型决策树」</strong> 与 <strong>「答疑高频 API 速查表」</strong> 直接指导你的下一个真实工程。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 14 座工程石岛全景…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="14层工程能力雷达/进度条"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放导览</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">全景俯瞰</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#38BDF8"></i>第一段：张量地基 (L0–L2) · <i style="background:#00F2A9"></i>第二段：训练引擎 (L3–L6) · <i style="background:#A78BFA"></i>第三段：监控多卡 (L7–L8) · <i style="background:#F97316"></i>第四段：五大实战 (L9–L13) · <i style="background:#F0F9FF"></i>亮白跳球：当前项目调用的工程岛</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前专栏项目</span><output id="rProj">第20讲 小猫 UNet</output></div>
+      <div><span>激活工程石岛</span><output id="rIslands">7 座 (L0,2,4,5,6,7,10)</output></div>
+      <div class="big"><span>核心损失 / 优化器</span><output id="rLossOpt">Soft DiceLoss / Adam</output></div>
+      <div><span>头号防踩暗雷</span><output id="rMine">暗雷三：forward 现建 BN</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="5行心跳换零件控制台">
+        <span>换项目</span>
+        <button type="button" data-pr="lin">L14 线性回归</button>
+        <button type="button" data-pr="alex">L14 AlexNet</button>
+        <button type="button" data-pr="eff">L18 海报 EfficientNet</button>
+        <button type="button" data-pr="unet" class="on">L20 猫 UNet</button>
+        <button type="button" data-pr="lstm">L23 IMDB BiLSTM</button>
+        <button type="button" data-pr="bert">L24 多语言 BERT</button>
+        <button type="button" data-pr="bart">L25 CNN BART</button>
+      </div>
+      <div class="seg" role="group" aria-label="导览动作">
+        <span>操作</span>
+        <button type="button" id="bHop" class="pri">让导游球沿本工程跳一遍</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>5 行心跳换零件控制台</b><span>无论换哪个项目，5 行心跳骨架纹丝不动，只换下面亮出的几个零件</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="当前项目的 5 行心跳 PyTorch 模板"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">14 座工程石岛全景</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<!-- 4 颗静默暗雷排雷台 -->
+<section class="band"><div class="in">
+  <h2>贯穿全课的 4 颗「不报错却翻车」静默暗雷排雷台（<span id="defuseCnt" style="color:var(--acc)">已排雷 0 / 4</span>）</h2>
+  <p style="color:var(--mute);margin:0 0 8px;max-width:74ch">呼应方远结束语「训练指标很好，上线结果完全不对」：下面 4 颗全部来自专栏真实事故或代码细节，点击按钮亲自对比引爆翻车与修复后的恢复状态。</p>
+  <div class="mine-grid" id="mineGrid"></div>
+</div></section>
+
+<!-- 交互式工程选型决策树 -->
+<section class="band"><div class="in">
+  <h2>工程选型决策树：接到一个新项目，5 行心跳怎么配？</h2>
+  <div class="tree-box">
+    <div class="seg" role="group" aria-label="数据类型">
+      <span>1. 数据类型</span>
+      <button type="button" data-dt="img" class="on">图像（CV）</button>
+      <button type="button" data-dt="txt">文本（NLP）</button>
+      <button type="button" data-dt="mm">图文多模态</button>
+    </div>
+    <div class="seg" role="group" aria-label="任务目标" style="margin-top:8px">
+      <span>2. 任务形态</span>
+      <button type="button" data-tk="cls" class="on">分类 / 打标</button>
+      <button type="button" data-tk="dense">像素分割 / 生成</button>
+    </div>
+    <div class="seg" role="group" aria-label="算力与样本量" style="margin-top:8px">
+      <span>3. 样本与卡数</span>
+      <button type="button" data-hw="small" class="on">小样本 · 单卡</button>
+      <button type="button" data-hw="large">大数据集 · 多卡</button>
+    </div>
+    <div class="tree-out" id="treeOut"></div>
+  </div>
+</div></section>
+
+<!-- 答疑篇高频 API 对照词典 & 结束语五个保持 -->
+<section class="band flow"><div class="in">
+  <h2>答疑篇高频 API 速查对照表</h2>
+  <div style="overflow-x:auto">
+  <table class="cheat">
+    <thead><tr><th>容易混淆的一对</th><th>本质差异（一句话记住）</th><th>出处层</th></tr></thead>
+    <tbody>
+      <tr><td><code>torch.tensor([1,2])</code> vs <code>torch.Tensor([1,2])</code></td><td>小写推断类型（得 <code>int64</code>），大写是 <code>FloatTensor</code> 别名永远得 <code>float32</code>；做索引必用小写。</td><td><a href="layer0-memory.html" style="color:var(--acc)">第0层</a></td></tr>
+      <tr><td><code>view()</code> vs <code>reshape()</code></td><td><code>view</code> 要求内存连续、绝不拷贝；<code>reshape</code> 连续时零拷贝，不连续时自动 <code>contiguous()</code> 拷贝新内存。</td><td><a href="layer1-view.html" style="color:var(--acc)">第1层</a></td></tr>
+      <tr><td><code>cat()</code> vs <code>stack()</code></td><td><code>cat</code> 沿已有维接长（维数不变）；<code>stack</code> 凭空新建一维摞成批次（维数 +1）。</td><td><a href="layer2-reshape.html" style="color:var(--acc)">第2层</a></td></tr>
+      <tr><td><code>chunk(n)</code> vs <code>split(sz)</code></td><td><code>chunk</code> 按份数先 <code>ceil(len/n)</code> 切（10 切 3 得 4,4,2）；<code>split</code> 按每份大小或指定长度表切。</td><td><a href="layer2-reshape.html" style="color:var(--acc)">第2层</a></td></tr>
+      <tr><td><code>detach()</code> vs <code>torch.no_grad()</code></td><td><code>detach()</code> 剪断单个张量的计算图追踪；<code>no_grad()</code> 关掉整块作用域的动态图构建以省显存。</td><td><a href="layer3-autograd.html" style="color:var(--acc)">第3层</a></td></tr>
+      <tr><td><code>DataParallel (DP)</code> vs <code>DDP</code></td><td>DP 单进程受 GIL 拖累且 GPU 0 聚散易 OOM；DDP 多进程 + <code>DistributedSampler</code> + Ring All-Reduce 四卡齐平。</td><td><a href="layer8-ddp.html" style="color:var(--acc)">第8层</a></td></tr>
+      <tr><td><code>NCCL</code> / <code>gloo</code> / <code>MPI</code></td><td>GPU 多卡首选 <code>nccl</code>；CPU 或无 NCCL 环境用内置 <code>gloo</code>；超算 HPC 用 <code>mpi</code>。</td><td><a href="layer8-ddp.html" style="color:var(--acc)">第8层</a></td></tr>
+      <tr><td>Precision / Recall / mIoU / Dice / ROUGE</td><td>分类看 P/R（按漏检误报成本调阈值）；分割看 Dice/mIoU 防小前景准确率假象；摘要看 ROUGE-1/2/L（重召回）。</td><td><a href="layer9-classify.html" style="color:var(--acc)">第9/10/13层</a></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2 style="margin-top:34px">方远结束语「五个保持」与前沿顶会路线</h2>
+  <div class="keep-grid">
+    <div class="keep-card"><b>① 保持亲手敲代码</b><p>看懂公式不等于工程能跑通；把 5 行心跳、shape 打印和最小可复现脚本跑在自己终端里才算数。</p></div>
+    <div class="keep-card"><b>② 保持查官方文档与源码</b><p>PyTorch 迭代极快，遇到接口疑问直接翻 pytorch.org 文档与对应 Module 源码，比搜二手博客稳十倍。</p></div>
+    <div class="keep-card"><b>③ 保持用数据与指标说话</b><p>训练前先 <code>make_grid</code> 看输入，训练中盯 TensorBoard，上线前落盘 badcase <code>.txt</code> 按业务指标定阈值。</p></div>
+    <div class="keep-card"><b>④ 保持警惕静默 Bug</b><p>报错的 Bug 最好修；最危险的是零报错却掉点的 RGB/BGR、Resize 裁切、漏 <code>eval()</code> 和漏 <code>mask</code>。</p></div>
+    <div class="keep-card"><b>⑤ 保持追踪前沿与顶会</b><p>视觉看 <b>CVPR / ICCV / ECCV</b>，NLP 看 <b>ACL / EMNLP</b>，通用深度学习与基础模型看 <b>ICLR / NeurIPS / ICML</b>。</p></div>
+  </div>
+
+  <div class="route">
+    <h2>整条路线（含三条支线专题）</h2>
+    <p>14 层主线、汇总层与 3 条支线全部已就绪，随时按需跳转回看或闯关。</p>
+    <div class="crs" id="route"></div>
+  </div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3;
+
+/* ---------- 14 座石岛坐标与分群 ---------- */
+const ISLANDS=[
+  {n:0,t:'L0 内存',g:0,x:-6.2,z:2.2,c:0x38BDF8,href:'layer0-memory.html'},
+  {n:1,t:'L1 视图',g:0,x:-4.3,z:2.2,c:0x38BDF8,href:'layer1-view.html'},
+  {n:2,t:'L2 变形',g:0,x:-2.4,z:2.2,c:0x38BDF8,href:'layer2-reshape.html'},
+  {n:3,t:'L3 Autograd',g:1,x:-.3,z:1.2,c:0x00F2A9,href:'layer3-autograd.html'},
+  {n:4,t:'L4 Module',g:1,x:1.6,z:1.2,c:0x00F2A9,href:'layer4-module.html'},
+  {n:5,t:'L5 Loader',g:1,x:3.5,z:1.2,c:0x00F2A9,href:'layer5-loader.html'},
+  {n:6,t:'L6 Conv族',g:1,x:5.4,z:1.2,c:0x00F2A9,href:'layer6-conv.html'},
+  {n:7,t:'L7 仪表盘',g:2,x:4.4,z:-1.1,c:0xA78BFA,href:'layer7-monitor.html'},
+  {n:8,t:'L8 多卡DDP',g:2,x:2.2,z:-1.1,c:0xA78BFA,href:'layer8-ddp.html'},
+  {n:9,t:'L9 分类微调',g:3,x:-.2,z:-2.2,c:0xF97316,href:'layer9-classify.html'},
+  {n:10,t:'L10 UNet',g:3,x:-2.1,z:-2.2,c:0xF97316,href:'layer10-segment.html'},
+  {n:11,t:'L11 文本张量',g:3,x:-4.0,z:-2.2,c:0xF97316,href:'layer11-text.html'},
+  {n:12,t:'L12 LSTM/BERT',g:3,x:-5.9,z:-2.2,c:0xF97316,href:'layer12-lstm-bert.html'},
+  {n:13,t:'L13 BART',g:3,x:-7.6,z:-.2,c:0xF97316,href:'layer13-bart.html'}
+];
+
+/* ---------- 专栏 7 大真实工程的 5 行心跳替换表 ---------- */
+const PROJECTS={
+  lin:{name:'第14讲 LinearModel',islands:[0,3,4,7],lossOpt:'MSELoss / SGD(momentum=0.9)',mine:'漏 zero_grad() 梯度暴走',
+    note:{1:'30 点小样本 (w=2, b=3)',2:'LinearModel (nn.Parameter)',3:'nn.MSELoss()',4:'zero_grad + backward',5:'SGD(lr=1e-4, wd=1e-2)'},
+    code:[['model = LinearModel()  # self.w, self.b = nn.Parameter(...)'],['criterion = nn.MSELoss()'],['optimizer = torch.optim.SGD(model.parameters(), lr=1e-4, momentum=0.9, weight_decay=1e-2)'],['# 5 行心跳跑 1000 轮 → w ≈ 2.007, b ≈ 3.169']]},
+  alex:{name:'第14讲 CIFAR-10 AlexNet',islands:[1,4,5,6,8,9],lossOpt:'CrossEntropyLoss / SGD',mine:'暗雷一：RGB/BGR 通道反转',
+    note:{1:'CIFAR-10 Resize((224,224)) + Normalize',2:'alexnet.classifier[6] = Linear(4096, 10)',3:'nn.CrossEntropyLoss() (输入 logits!)',4:'可冻结骨干只训新头',5:'SGD / DDP 加速'},
+    code:[['model = torchvision.models.alexnet(pretrained=True)'],['model.classifier[6] = nn.Linear(4096, 10)  # 换 10 类输出头'],['criterion = nn.CrossEntropyLoss()          # 切勿提前套 softmax!'],['optimizer = torch.optim.SGD(model.parameters(), lr=1e-3, momentum=0.9)']]},
+  eff:{name:'第18讲 海报 EfficientNet-B0',islands:[1,4,5,6,7,9],lossOpt:'CrossEntropyLoss / SGD',mine:'暗雷二：Resize(224) 裁残海报',
+    note:{1:'ImageFolder + Resize((224,224)) 防裁切',2:'EfficientNet.from_pretrained pop _fc → 2类',3:'CrossEntropyLoss',4:'冻结/微调',5:'线下调阈值 0.50→0.35 保 100% Recall'},
+    code:[['model = EfficientNet.from_pretrained("efficientnet-b0", num_classes=2)'],['# 内部动作：pop("_fc.weight/_fc.bias") + load_state_dict(..., strict=False)'],['tf = transforms.Compose([transforms.Resize((224, 224)), transforms.ToTensor(), norm])'],['# 验收写 badcase.txt，阈值从 0.50 调到 0.35 抢回 100% Recall']]},
+  unet:{name:'第20讲 小猫 UNet 分割',islands:[0,2,4,5,6,7,10],lossOpt:'Soft DiceLoss / Adam',mine:'暗雷三：forward 现建 BN',
+    note:{1:'Labelme→VOC (__ignore__/_background_)',2:'UNet(32→512→32) + 4 座 cat 跳跃桥',3:'Soft DiceLoss(smooth=1.0)',4:'BN 必须在 __init__ 注册!',5:'Adam(lr=1e-3) + mIoU 验收'},
+    code:[['# Block.__init__ 注册 self.bn1 / self.bn2（修复第20讲原稿暗雷三！）'],['dec4 = self.dec4(torch.cat((self.up4(bn), enc4), dim=1))  # 跳跃桥'],['dsc = (2. * (pred * gt).sum() + 1.0) / (pred.sum() + gt.sum() + 1.0)'],['loss = 1.0 - dsc  # 破解 5% 极小前景 95% 准确率假象']]},
+  lstm:{name:'第23讲 IMDB 双向 LSTM',islands:[2,3,4,11,12],lossOpt:'CrossEntropyLoss / Adam',mine:'漏 pack_padded 或忘 batch_first',
+    note:{1:'collate_fn 补 <pad> + lengths',2:'Emb(padding_idx=0) + 2层 BiLSTM 拼 h[-1/-2]',3:'CrossEntropyLoss',4:'梯度裁剪防 RNN 爆炸',5:'Adam ("terrible!"→neg 0.8874)'},
+    code:[['packed = pack_padded_sequence(emb(ids), lengths, batch_first=True, enforce_sorted=False)'],['_, (hidden, _) = self.lstm(packed)  # num_layers=2, bidirectional=True'],['feat = torch.cat([hidden[-1], hidden[-2]], dim=-1)  # (B, 600)'],['logits = self.fc(self.dropout(feat))']]},
+  bert:{name:'第24讲 多语言 BERT 分类',islands:[1,3,4,8,11,12],lossOpt:'BCEWithLogitsLoss / AdamW',mine:'暗雷四上：漏传 attention_mask',
+    note:{1:'WordPiece + attention_mask (≤512)',2:'BERT 三重嵌入 → [CLS] pooled_output',3:'BCEWithLogitsLoss()',4:'mask 屏蔽 <pad> 防 60% 窃取',5:'AdamW 分组 no_decay 保护 LN'},
+    code:[['out = self.bert(input_ids, attention_mask=mask, token_type_ids=seg)[1]'],['criterion = nn.BCEWithLogitsLoss()'],['no_decay = ["bias", "LayerNorm.bias", "LayerNorm.weight"]'],['optimizer = AdamW(grouped_params, lr=2e-5)  # 配合 warmup 调度']]},
+  bart:{name:'第25讲 CNN 新闻 BART 摘要',islands:[3,4,8,11,12,13],lossOpt:'CE(ignore_index=-100) / Trainer',mine:'暗雷四下：漏设 labels=-100',
+    note:{1:'原文+目标摘要双编码',2:'BART 双向编码 + 右移自回归解码',3:'labels[labels==pad_id] = -100',4:'100% 梯度聚焦真实摘要词',5:'Seq2SeqTrainer + generate() + ROUGE'},
+    code:[['model = BartForConditionalGeneration.from_pretrained("facebook/bart-large-cnn")'],['decoder_input_ids = shift_tokens_right(labels, pad_id, start_id)'],['labels[labels == tokenizer.pad_token_id] = -100  # 严防 60% 梯度浪费在 <pad>'],['summary_ids = model.generate(inputs, max_length=130, early_stopping=True)']]}
+};
+
+/* ---------- 4 颗静默暗雷数据 ---------- */
+const MINES=[
+  {id:1,title:'暗雷一：RGB/BGR 反转与浅拷贝污染',layer:'layer1-view.html',
+   badCode:'im = cv2.imread("cat.jpg")   # BGR 顺序!\nviz = prev_mask.view(...)    # 浅拷贝覆盖上一帧!',
+   fixCode:'im = Image.open("cat.jpg").convert("RGB")  # 或 cv2.cvtColor(im, cv2.COLOR_BGR2RGB)\nviz = prev_mask.clone()                    # 深拷贝彻底隔离',
+   badStat:'零报错，暖橘小猫变蓝，置信度从 98.5% 暴跌到 2.0%！',
+   fixStat:'通道对齐、内存隔离，置信度瞬间恢复 98.5%！'},
+  {id:2,title:'暗雷二：Resize(224) 裁残长海报与漏 Normalize',layer:'layer5-loader.html',
+   badCode:'transforms.Resize(224)        # 传整数按短边缩放!\ntransforms.CenterCrop(224)    # 长海报上下切掉 46.7%!',
+   fixCode:'transforms.Resize((224, 224)) # 传元组保留海报全貌\ntransforms.Normalize(mean, std)  # 训推严格一致',
+   badStat:'420×224 长海报被切走近半画面，Logo 消失却一行不报错！',
+   fixStat:'全貌保留 100%，验证集与训练集像素分布完全对齐！'},
+  {id:3,title:'暗雷三：forward() 现建 BN 与推理漏 eval()',layer:'layer10-segment.html',
+   badCode:'# 第20讲原稿真Bug：在 Block.forward() 里现建 BN\nout = nn.BatchNorm2d(self.features)(out)  # 0/18入册!',
+   fixCode:'# 移回 Block.__init__() 注册，推理加 eval() + no_grad()\nself.bn1 = nn.BatchNorm2d(features)\nmodel.eval();  with torch.no_grad(): ...',
+   badStat:'0/18 个 BN 进入 state_dict，统计量每步清零，上 GPU 跨设备崩溃！',
+   fixStat:'18/18 个 BN (90 张量) 全部入册，GPU 安全，推理完全确定！'},
+  {id:4,title:'暗雷四：漏 attention_mask 与 labels=-100',layer:'layer12-lstm-bert.html',
+   badCode:'out = bert(input_ids)               # 漏传 attention_mask!\nloss = ce(logits, labels)           # 漏把 pad 设成 -100!',
+   fixCode:'out = bert(input_ids, attention_mask=mask)\nlabels[labels == pad_id] = -100     # 有效词梯度 100%!',
+   badStat:'15 个 <pad> 偷走 60.03% 注意力；摘要损失假低 0.99 却稀释 60% 梯度！',
+   fixStat:'补 3 格与补 15 格预测小数点后 6 位全等，摘要梯度 100% 聚焦真实词！'}
+];
+
+/* ---------- 状态 ---------- */
+let curPr='unet',defused=new Set();
+let dt='img',tk='cls',hw='small';
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'14 座工程石岛全景',on:['map','roads','orb'],code:['all'],inset:'prog',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.38,1)),
+ d:'四大群岛首尾相连：蓝岛是张量内存地基（L0–L2），青绿岛是训练引擎核心（L3–L6），紫岛是监控与多卡扩容（L7–L8），橙岛是 CV/NLP 五大端到端实战（L9–L13）。切任意项目，看哪些石岛立刻亮起！',
+ f:()=>['\\text{PyTorch 工程全景} = \\text{1 块连续内存} + \\text{5 行心跳} + \\text{4 颗排雷防线}',{say:`当前选中 <b>${PROJECTS[curPr].name}</b> · 激活 <b>${PROJECTS[curPr].islands.length}</b> 座工程岛`}],
+ fw:'点选下方任意项目按钮，体验“5 行骨架一行不改、只换零件跑遍 7 个真实项目”。'},
+
+{t:'5 行心跳换零件法则',on:['map','roads','orb'],code:['all'],own:'projSel',inset:'prog',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.02,.34,1)),
+ d:'从 30 个点的 LinearModel 到 4 亿参数的 BART，最核心的训练循环永远只有那 5 行。切一下「L18 海报 EfficientNet」「L20 猫 UNet」「L24 多语言 BERT」，观察石岛灯光与下方代码到底换了哪 2–3 行！',
+ f:()=>[{say:`<b>损失 / 优化器：</b>${PROJECTS[curPr].lossOpt}`},{say:`<b>头号防踩坑：</b><span style="color:#FDA4AF">${PROJECTS[curPr].mine}</span>`}],
+ fw:'把新需求拆解成这 5 个插槽的选型，你就拥有了独立落地任意深度学习项目的工程蓝图。'},
+
+{t:'四大跨层回扣与 4 颗暗雷闭环',on:['map','roads','orb'],code:['all'],inset:'prog',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(-.06,.36,1)),
+ d:'往前看是层层叠加，回头看是处处呼应：L1 的 stride 决定 L12 的 view，L2 的 cat 撑起 L10 的 UNet 跳跃桥，L4 的 state_dict 抓住 L10 的暗雷三，L11 的 <pad> 演化成 L12/L13 的暗雷四全套！往下滚到「排雷台」亲手把 4 颗雷全部排清。',
+ f:()=>[{say:`暗雷排雷进度：<b>${defused.size} / 4</b>（往下滚动点击卡片即可排雷）`}],
+ fw:'还想挑战 8 道真代码抓虫闯关或体验 CLIP 零样本多模态？下方三条支线随时等你进入！'}
+];
+
+const EXPS={};
+
+function codeLines(){
+  return PROJECTS[curPr].code.map((row,i)=>[row[0],row[1]||'',i===0?1:0,'all']);
+}
+
+/* ---------- 3D 14 座石岛地图 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:900});
+  MV.view(S,'raised',{fov:30});
+
+  E.pil=[];E.lbs=[];E.roads=[];
+  ISLANDS.forEach((isl,i)=>{
+    MV.island(S,{group:'map',x:isl.x,y:-.85,z:isl.z,w:1.45,d:1.25});
+    const pl=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.52),new THREE.MeshLambertMaterial({color:isl.c}));
+    pl.position.set(isl.x,-.48,isl.z);
+    S.add('map',pl);E.pil.push(pl);
+    E.lbs.push(S.label(`<b>${isl.t}</b>`,[isl.x,.35,isl.z],{group:'map',cls:'sm',minPPU:18}));
+    if(i>0){
+      const prev=ISLANDS[i-1];
+      const tb=PTV.tube(S,'roads',[V3(prev.x,-.45,prev.z),V3((prev.x+isl.x)/2,-.1,(prev.z+isl.z)/2),V3(isl.x,-.45,isl.z)],isl.c,.55,.026);
+      E.roads.push(tb);
+    }
+  });
+  // 导游光球
+  E.orb=new THREE.Mesh(new THREE.SphereGeometry(.26,18,14),new THREE.MeshBasicMaterial({color:0xF0F9FF}));
+  E.orb.position.set(ISLANDS[0].x,.65,ISLANDS[0].z);
+  S.add('orb',E.orb);
+
+  B.all=PTV.b3(-8.5,6.4,-1.2,1.6,-3.2,3.2);
+  S.box('all',{x:-1.0,y:0,w:15.4,h:6.6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function hopProject(){
+  if(!S)return;
+  S.clearSparks();
+  const ids=PROJECTS[curPr].islands;
+  for(let k=0;k<ids.length-1;k++){
+    const a=ISLANDS[ids[k]],b=ISLANDS[ids[k+1]];
+    S.spark(V3(a.x,.35,a.z),V3(b.x,.35,b.z),{delay:k*.22,color:S.C.acc,dur:.65});
+  }
+  const last=ISLANDS[ids[ids.length-1]];
+  E.orb.position.set(last.x,.75,last.z);
+}
+
+function draw(){
+  if(!S)return;
+  const active=new Set(PROJECTS[curPr].islands);
+  ISLANDS.forEach((isl,i)=>{
+    const on=active.has(isl.n);
+    E.pil[i].scale.y=on?1.65:.55;
+    E.pil[i].position.y=-.85+.36*E.pil[i].scale.y;
+    E.pil[i].material.color.setHex(on?0x00F2A9:isl.c);
+    E.pil[i].material.opacity=on?1:.45;
+    E.pil[i].material.transparent=!on;
+    E.lbs[i].el.className='lb '+(on?'ok':'sm');
+  });
+  const last=ISLANDS[PROJECTS[curPr].islands[PROJECTS[curPr].islands.length-1]];
+  E.orb.position.set(last.x,.88,last.z);
+}
+
+function ui(){
+  const p=PROJECTS[curPr];
+  $('#rProj').textContent=p.name;
+  $('#rIslands').textContent=`${p.islands.length} 座 (L${p.islands.join(',')})`;
+  $('#rLossOpt').textContent=p.lossOpt;
+  $('#rMine').textContent=p.mine;
+  $$('[data-pr]').forEach(b=>b.classList.toggle('on',b.dataset.pr===curPr));
+  $('#status').innerHTML=`<b>${p.name}</b>：骨架仍是 5 行心跳，只需替换以上零件，避开「${p.mine}」。`;
+}
+
+function inset(k,svg,txt){
+  const segs=[3,4,2,5];
+  txt.innerHTML='全课四段 14 层分布（已全部上线）';
+  PTV.chart(svg,{x:[0,4],y:[0,6],l:26,xt:[[.5,'地基'],[1.5,'引擎'],[2.5,'扩容'],[3.5,'实战']],yt:[0,3,5],grid:1,
+    bars:[{x0:.2,x1:.8,y:segs[0],c:'#38BDF8'},{x0:1.2,x1:1.8,y:segs[1],c:'#00F2A9'},{x0:2.2,x1:2.8,y:segs[2],c:'#A78BFA'},{x0:3.2,x1:3.8,y:segs[3],c:'#F97316'}]});
+}
+
+const OWN={
+  projSel:()=>`<div class="seg"><span>换项目</span>${[['eff','海报分类'],['unet','猫UNet'],['bert','多语言BERT'],['bart','BART摘要']].map(([k,s])=>`<button type="button" data-pr="${k}" class="${curPr===k?'on':''}">${s}</button>`).join('')}</div>`
+};
+
+const LSum=PTV.lesson({
+  n:'汇总层',steps:STEPS,exps:EXPS,
+  groups:['map','roads','orb'],base:['map','roads','orb'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[1,2,3,4,5],hi:['Storage','loader','model(x)','criterion','zero_grad()','backward()','optimizer.step()'],note:PROJECTS[curPr].note}),
+  enter(){},
+  after(){hopProject()}
+});
+
+/* ---------- 渲染 4 颗静默暗雷排雷台 ---------- */
+function renderMines(){
+  $('#defuseCnt').textContent=`已排雷 ${defused.size} / 4`+(defused.size===4?'（全部清零！）':'');
+  $('#mineGrid').innerHTML=MINES.map(m=>{
+    const ok=defused.has(m.id);
+    return `<div class="mine-card${ok?' safe':''}">
+      <div class="mine-hd"><b>${m.title}</b><span class="mine-tag">${ok?'已排雷 SAFE':'暗雷引爆 BUG'}</span></div>
+      <div style="font-size:13.5px;color:${ok?'#A7F3D0':'#FDA4AF'};line-height:1.55">${ok?m.fixStat:m.badStat}</div>
+      <pre class="mine-code">${NV.esc(ok?m.fixCode:m.badCode)}</pre>
+      <div class="mine-act">
+        <button type="button" class="${ok?'':'pri'}" data-mine="${m.id}">${ok?'重新引爆复盘':'一键排雷修复'}</button>
+        <a href="${m.layer}">回到对应层深挖 →</a>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+/* ---------- 渲染交互式工程选型决策树 ---------- */
+function renderTree(){
+  let rec={data:'',model:'',loss:'',opt:'',par:'',watch:'',link:'layer9-classify.html'};
+  if(dt==='img'&&tk==='cls'){
+    rec={data:'ImageFolder + Resize((224,224)) + Normalize',model:hw==='small'?'EfficientNet-B0 (冻结骨干换 _fc)':'ResNet-50 / EfficientNet-B4 全量微调',loss:'CrossEntropyLoss (传 logits)',opt:'SGD(momentum=0.9) / AdamW',par:hw==='small'?'单卡 .to(device)':'4+ 卡 DDP + DistributedSampler',watch:'暗雷一 (RGB/BGR) + 暗雷二 (Resize 整数坑)',link:'layer9-classify.html'};
+  }else if(dt==='img'&&tk==='dense'){
+    rec={data:'Labelme→VOC (__ignore__/_background_) 同步增强',model:'UNet (4 层编码 + 4 座 cat 跳跃桥)',loss:'Soft DiceLoss(smooth=1.0) + BCE',opt:'Adam(lr=1e-3) + mIoU 验收',par:hw==='small'?'单卡混合精度 AMP':'DDP + SyncBatchNorm',watch:'暗雷三 (BN 必须注册在 __init__) + 5% 小前景陷阱',link:'layer10-segment.html'};
+  }else if(dt==='txt'&&tk==='cls'){
+    rec={data:'WordPiece Tokenizer + attention_mask (≤512)',model:hw==='small'?'多语言 BERT 微调 [CLS]（少量数据远胜 BiLSTM）':'BERT / RoBERTa 全量微调 + 头尾拼接',loss:'CrossEntropyLoss / BCEWithLogitsLoss',opt:'AdamW (no_decay 保护 bias 与 LayerNorm)',par:hw==='small'?'单卡 .to(device)':'DDP 多卡 + 梯度累积',watch:'暗雷四上 (绝不能漏传 attention_mask)',link:'layer12-lstm-bert.html'};
+  }else if(dt==='txt'&&tk==='dense'){
+    rec={data:'HuggingFace datasets + shift_tokens_right',model:'BART / T5 编解码或 Causal LLM',loss:'CrossEntropyLoss (labels[pad] = -100)',opt:'Seq2SeqTrainer + AdamW + Warmup',par:hw==='small'?'单卡梯度累积 / LoRA':'DDP / FSDP 多卡分布式',watch:'暗雷四下 (忘设 -100 会稀释 60% 有效梯度)',link:'layer13-bart.html'};
+  }else{
+    rec={data:'图文对 (Image, Prompt) 双端预处理',model:'CLIP 视觉塔 + 文本塔（零样本分类/检索）',loss:'对称 InfoNCE 对比交叉熵',opt:'AdamW + 余弦退火',par:hw==='small'?'零样本直接推理 (0 轮训练!)':'大 Batch DDP 跨卡对比',watch:'图文两端 Normalize 必须对齐预训练配置',link:'branch3-clip.html'};
+  }
+  $('#treeOut').innerHTML=`
+    <div><b>① 数据流水线</b><span>${rec.data}</span></div>
+    <div><b>② 模型架构</b><span>${rec.model}</span></div>
+    <div><b>③ 损失与优化</b><span>${rec.loss} · ${rec.opt}</span></div>
+    <div><b>④ 并行与扩容</b><span>${rec.par}</span></div>
+    <div><b>⑤ 头号防踩雷</b><span style="color:#FDA4AF">${rec.watch}</span></div>
+    <div><b>直达对应层</b><span><a href="${rec.link}" style="color:var(--acc);font-weight:600;text-decoration:none">打开对应实战交互页 →</a></span></div>`;
+  $$('[data-dt]').forEach(b=>b.classList.toggle('on',b.dataset.dt===dt));
+  $$('[data-tk]').forEach(b=>b.classList.toggle('on',b.dataset.tk===tk));
+  $$('[data-hw]').forEach(b=>b.classList.toggle('on',b.dataset.hw===hw));
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.pr){curPr=t.dataset.pr;LSum.refresh(true);hopProject()}
+  else if(t.id==='bHop'){hopProject()}
+  else if(t.dataset.mine){const id=+t.dataset.mine;if(defused.has(id))defused.delete(id);else defused.add(id);renderMines();LSum.panel()}
+  else if(t.dataset.dt){dt=t.dataset.dt;renderTree()}
+  else if(t.dataset.tk){tk=t.dataset.tk;renderTree()}
+  else if(t.dataset.hw){hw=t.dataset.hw;renderTree()}
+});
+
+renderMines();renderTree();LSum.start();
+}
+</script>
+</body>
+</html>

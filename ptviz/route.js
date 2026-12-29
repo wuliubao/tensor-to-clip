@@ -23,13 +23,13 @@ window.PT_ROUTE=[
   {n:13,t:'BART 摘要与基础模型',q:'从做选择题变成自己写摘要，输入、标签、推理与时代范式怎么变？',d:'ROUGE、BART 编解码、generate()、shift_tokens_right、labels=-100、Scaling Laws + 独立 pomo 水墨收束',l:'《PyTorch 实战》第 25 讲、加餐《基础模型》',href:'layer13-bart.html'}
  ]},
  {h:'最后',c:'#00F2A9',items:[
-  {n:'汇总层',t:'PyTorch 工程全图',q:'接到一个真实项目，5 行心跳该换哪几个零件、躲哪些暗雷？',d:'14 座工程石岛、5 行换零件控制台、4 颗暗雷排雷台、选型树与速查词典',l:'《PyTorch 实战》全课、答疑篇、结束语'}
+  {n:'汇总层',t:'PyTorch 工程全图',q:'接到一个真实项目，5 行心跳该换哪几个零件、躲哪些暗雷？',d:'14 座工程石岛、5 行换零件控制台、4 颗暗雷排雷台、选型树与速查词典',l:'《PyTorch 实战》全课、答疑篇、结束语',href:'summary.html'}
  ]}
 ];
 PT_ROUTE.lec=i=>i.l.split(/(?<=、|，)/).map(x=>`<span>${x}</span>`).join('');
 
 window.PT_BRANCH=[
- {id:'b1',n:'支线1',t:'环境与 GPU 排障',q:'torch.cuda.is_available() 为什么老是 False？',d:'驱动 / CUDA / PyTorch 兼容矩阵、nvidia-smi、Docker 与 Jupyter，接在第0或第8层前',l:'《PyTorch 实战》第 01、16 讲'},
- {id:'b2',n:'支线2',t:'PyTorch 抓虫靶场',q:'8 个专栏和答疑篇的真 Bug，你能一眼点出出错那一行吗？',d:'字节错位、只读视图、非连续 view、漏 zero_grad、forward 建 BN 等，接在第7或第10层后',l:'《PyTorch 实战》答疑篇、第 02–20 讲'},
- {id:'b3',n:'支线3',t:'多模态与基础模型',q:'视觉塔 + 文本塔怎么拼成 CLIP，一行不训就能零样本分类？',d:'CLIP 图文余弦相似度热力图、Scaling Laws 三旋钮，接在第13层后',l:'《PyTorch 实战》加餐《基础模型》、结束语'}
+ {id:'b1',n:'支线1',t:'环境与 GPU 排障',q:'torch.cuda.is_available() 为什么老是 False？',d:'驱动 / CUDA / PyTorch 兼容矩阵、nvidia-smi、Docker 与 Jupyter，接在第0或第8层前',l:'《PyTorch 实战》第 01、16 讲',href:'branch1-env.html'},
+ {id:'b2',n:'支线2',t:'PyTorch 抓虫靶场',q:'8 个专栏和答疑篇的真 Bug，你能一眼点出出错那一行吗？',d:'字节错位、只读视图、非连续 view、漏 zero_grad、forward 建 BN 等，接在第7或第10层后',l:'《PyTorch 实战》答疑篇、第 02–20 讲',href:'branch2-debug.html'},
+ {id:'b3',n:'支线3',t:'多模态与基础模型',q:'视觉塔 + 文本塔怎么拼成 CLIP，一行不训就能零样本分类？',d:'CLIP 图文余弦相似度热力图、Scaling Laws 三旋钮，接在第13层后',l:'《PyTorch 实战》加餐《基础模型》、结束语',href:'branch3-clip.html'}
 ];

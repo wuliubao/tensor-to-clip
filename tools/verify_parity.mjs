@@ -27,6 +27,10 @@ const htmlFiles = [
   'layer11-text.html',
   'layer12-lstm-bert.html',
   'layer13-bart.html',
+  'summary.html',
+  'branch1-env.html',
+  'branch2-debug.html',
+  'branch3-clip.html',
 ];
 for (const f of htmlFiles) {
   const html = fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -233,4 +237,26 @@ assertClose('L13 BART ROUGE-L', rlF1, py13.bart_gen_rouge.rougeL_f1, 1e-4);
 assertClose('L13 pad ignore bad loss', (8 * 2.4 + 12 * 0.05) / 20, py13.pad_ignore_audit.loss_without_ignore, 1e-4);
 console.log('[PARITY OK] Layer 13');
 
-console.log('ALL 15 PAGES & 14 LAYERS PARITY PASSED!');
+// Branch 1 & Branch 3
+const pyB1 = JSON.parse(execSync(`python "${path.join(ROOT, 'ref/branch1.py')}"`, { encoding: 'utf8' }));
+if (!pyB1.cases.healthy_cu118.available || pyB1.cases.old_driver.available || pyB1.cuda_visible_3210[0].physical_gpu !== 3) {
+  throw new Error('Branch 1 env diagnosis mismatch');
+}
+console.log('[PARITY OK] Branch 1');
+
+const pyB3 = JSON.parse(execSync(`python "${path.join(ROOT, 'ref/branch3.py')}"`, { encoding: 'utf8' }));
+const lMid = 1.69 + 24 * Math.pow(7000, -0.34) + 28 * Math.pow(140000, -0.28) + 0.45 * Math.pow(100, -0.18);
+assertClose('B3 scaling 7B loss', lMid, pyB3.scaling.mid_7B, 1e-4);
+assertClose('B3 CLIP diag cos avg', pyB3.clip.diag_cos_avg, 0.9989, 1e-4);
+console.log('[PARITY OK] Branch 3');
+
+// 确认 route.js 全部条目都已填上有效 href 且目标文件真实存在
+const routeCode = fs.readFileSync(path.join(ROOT, 'ptviz/route.js'), 'utf8');
+const hrefs = [...routeCode.matchAll(/href:'([^']+)'/g)].map(m => m[1]);
+if (hrefs.length !== 18) throw new Error(`Expected 18 route hrefs (14 layers + summary + 3 branches), got ${hrefs.length}`);
+for (const h of hrefs) {
+  if (!fs.existsSync(path.join(ROOT, h))) throw new Error(`Missing route target file: ${h}`);
+}
+console.log(`[ROUTES OK] All ${hrefs.length} course pages linked and present`);
+
+console.log('ALL 19 PAGES, 16 PYTHON REFS & 18 ROUTES PASSED!');

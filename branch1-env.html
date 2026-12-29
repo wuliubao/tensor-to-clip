@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 支线1：环境配置与 GPU 排障实验室</title>
+<meta name="description" content="对齐第 01、16 讲：交互演练 torch.cuda.is_available() 为 False 的四大元凶（无 N 卡、驱动 < 450.80.02、误装 CPU 版、CUDA 版本越界），模拟 nvidia-smi、Docker 与 CUDA_VISIBLE_DEVICES 重映射。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+<style>
+.smi{margin-top:10px;padding:10px 12px;border-radius:8px;background:#050912;border:1px solid var(--bd);font:11.5px/1.55 "JetBrains Mono",monospace;color:#94A3B8;overflow-x:auto;white-space:pre}
+.smi b{color:var(--acc)}
+.smi .bad{color:#FDA4AF}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>支线1：环境配置与 GPU 排障实验室（<code>torch.cuda.is_available()</code> 为什么老是 False？）</h1>
+<p>刚装完 PyTorch 兴冲冲一查 GPU 却返回 <code>False</code>？这一页把第 01 讲环境排障和第 16 讲多卡编号映射做成一台四层 3D 工作站机箱：拨动任意一层（硬件 / 驱动 / 容器 / PyTorch 编译版），立刻看清是哪一层卡断了 CUDA 供电链路。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 工作站机箱…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="四层链路诊断"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--acc)"></i>薄荷绿插槽：该层就绪 · <i style="background:#F43F5E"></i>红警插槽：故障断点 · <i style="background:#5FE3FF"></i>线框罩：Docker 容器隔离层 · <i style="background:var(--pos)"></i>CUDA 供电光流</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div class="big"><span>torch.cuda.is_available()</span><output id="rAvail">True</output></div>
+      <div><span>驱动上限 CUDA</span><output id="rMaxC">CUDA 12.2</output></div>
+      <div><span>PyTorch 编译版</span><output id="rBld">cu118</output></div>
+      <div><span>cuda:0 映射物理卡</span><output id="rMap">物理 GPU 0</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="硬件与驱动">
+        <span>1.硬件/驱动</span>
+        <button type="button" data-hw="rtx535" class="on">RTX 3090 · 驱动 535.12</button>
+        <button type="button" data-hw="rtx460">RTX 3090 · 驱动 460.32</button>
+        <button type="button" data-hw="rtx418">RTX 3090 · 旧驱动 418.67</button>
+        <button type="button" data-hw="none">无 N 卡 (集显/Intel Mac)</button>
+      </div>
+      <div class="seg" role="group" aria-label="PyTorch 编译版与容器">
+        <span>2.PyTorch版</span>
+        <button type="button" data-tb="cu118" class="on">PyTorch + cu118</button>
+        <button type="button" data-tb="cu121">PyTorch + cu121</button>
+        <button type="button" data-tb="cpu">CPU-only (pip 默认坑)</button>
+        <button type="button" id="bDocker">切 Docker --gpus all</button>
+        <button type="button" id="bVis">切 VISIBLE="3,2,1,0"</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <div class="smi" id="smiBox"></div>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>排障命令与安装指令</b><span>所有判断规则与 ref/branch1.py 一致，可直接复制到终端体检</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="PyTorch GPU 排障与 Docker 启动命令"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">四层 GPU 供电栈总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>第 01 讲经典坑：驱动 418.67 &lt; 450.80.02 导致 CUDA 不可用</b>模拟老服务器装了旧版 NVIDIA 驱动，尽管卡是 RTX 3090，驱动层直接亮红报警，必须升级驱动才能跑 CUDA 11+！</span><button type="button" data-try="oldDrv">设好这个场景</button></li>
+    <li><span><b>驱动 460.32 硬装 cu121 版 PyTorch：向上兼容失败！</b>驱动 460 最高只支持到 CUDA 11.0，装了 cu121 的 PyTorch 立刻越界红警——记住铁律：驱动最高 CUDA ≥ PyTorch 编译 CUDA！</span><button type="button" data-try="cudaMis">设好这个场景</button></li>
+    <li><span><b>第 16 讲多卡编号陷阱：CUDA_VISIBLE_DEVICES="3,2,1,0"</b>设置环境变量反序暴露四张卡后，代码里的 cuda:0 实际跑在物理 3 号卡上，千万别硬写 cuda:3！</span><button type="button" data-try="visRemap">设好这个场景</button></li>
+  </ol>
+  <p class="note">所有兼容矩阵判定与逻辑卡号重映射与 ref/branch1.py 精确一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>第 0 层：一块内存</b><span>搞定环境后，立刻从最底层的连续 Storage 和 dtype 开启主线。</span></div>
+    <div><b>第 8 层：一块卡不够用</b><span>多卡 DDP 里的 device_ids=[rank] 和 CUDA_VISIBLE_DEVICES 息息相关。</span></div>
+    <div><b>Docker + Jupyter Lab</b><span>团队多人共用一台 GPU 服务器时，用官方 pytorch/pytorch Docker 镜像 + --gpus all 彻底避免 CUDA 冲突。</span></div>
+    <div><b>pip 装错 CPU 版自查</b><span>跑 print(torch.__version__, torch.version.cuda)：如果后者输出 None，就是误装了 CPU-only 版！</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为必须先在系统里手动装好完整 CUDA Toolkit 才能跑 PyTorch</b>不需要！官方 PyTorch wheel / conda 包里已经自带运行所需的 CUDA runtime 动态库，宿主机只需把 <b>NVIDIA 显卡驱动</b> 升到足够新即可！</div>
+    <div><b>把 nvidia-smi 右上角的 CUDA Version 当成本机装的 Toolkit 版本</b>nvidia-smi 显示的是“当前驱动最高能支持的 CUDA 上限”，不是你系统装的 nvcc 版本。</div>
+    <div><b>以为 macOS (Intel) 或普通核显笔记本能跑 CUDA</b>CUDA 是 NVIDIA 显卡专属技术；Apple Silicon (M1–M4) 可用 <code>torch.backends.mps.is_available()</code> 走 MPS 加速。</div>
+    <div><b>在代码里 import torch 之后才改 os.environ["CUDA_VISIBLE_DEVICES"]</b>环境变量必须在任何 CUDA 初始化之前（最好在启动命令前缀或 import torch 之前）设置才生效！</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3;
+
+/* ---------- 与 ref/branch1.py 一致的四层排障逻辑 ---------- */
+const HW_PROFILES={
+  rtx535:{gpu:'RTX 3090',drv:535.12},
+  rtx460:{gpu:'RTX 3090',drv:460.32},
+  rtx418:{gpu:'RTX 3090',drv:418.67},
+  none:{gpu:'none',drv:0.0}
+};
+function diagnose(hwKey,tb){
+  const {gpu,drv}=HW_PROFILES[hwKey];
+  const maxC=drv>=535?12.2:(drv>=520?11.8:(drv>=450.8?11.0:0));
+  if(gpu==='none')return {ok:false,failTier:0,maxC:0,code:'NO_GPU',reason:'未检测到 NVIDIA GPU（如集显或 Intel Mac），只能运行 CPU 版本。'};
+  if(drv<450.8)return {ok:false,failTier:1,maxC:10.1,code:'OLD_DRIVER',reason:`驱动版本 ${drv.toFixed(2)} 过旧（需 >= 450.80.02 才支持 CUDA 11+）。`};
+  if(tb==='cpu')return {ok:false,failTier:3,maxC,code:'CPU_WHEEL',reason:'误装了 CPU-only 版 PyTorch（torch.version.cuda 为 None）。'};
+  const reqC=parseInt(tb.replace('cu',''),10)/10;
+  if(reqC>maxC)return {ok:false,failTier:3,maxC,code:'CUDA_MISMATCH',reason:`PyTorch 依赖 CUDA ${reqC.toFixed(1)}，但当前驱动 ${drv.toFixed(2)} 最高仅支持 CUDA ${maxC.toFixed(1)}！`};
+  return {ok:true,failTier:-1,maxC,code:'OK',reason:`环境健康！${gpu} + 驱动 ${drv.toFixed(2)} (上限 CUDA ${maxC.toFixed(1)}) 完美兼容 PyTorch ${tb}。`};
+}
+
+let hwKey='rtx535',tb='cu118',useDocker=false,revVis=false;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'四层 GPU 供电栈总览',on:['tower','gpus'],code:['chk0','chk1'],inset:'stack',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.26,1)),
+ d:'要让 torch.cuda.is_available() 亮出 True，底层四层栈必须全线贯通：NVIDIA GPU 硬件 → 够新的系统驱动 → 环境/Docker 透传 → 匹配 CUDA 版本的 PyTorch 编译包。断了哪一层，上方 3D 机箱就立刻在对应楼层拉响红警！',
+ f:()=>{const r=diagnose(hwKey,tb);return [
+   `\\text{torch.cuda.is\\_available()} = ${r.ok?'\\textcolor{#00F2A9}{\\text{True}}':'\\textcolor{#F43F5E}{\\text{False}}'}`,
+   {say:r.reason}
+ ]},
+ fw:'只要记住“驱动最高 CUDA ≥ PyTorch 编译 CUDA”这一条铁律，90% 的配环境玄学都能秒解。'},
+
+{t:'三步排查法：硬件 → 驱动 >= 450.80.02 → PyTorch 编译版',on:['tower'],code:['chk0','chk1'],own:'quickFix',inset:'stack',
+ cam:()=>PTV.fit(S,[B.tower],PTV.dir(.1,.24,1)),
+ d:'第 01 讲推荐的三步排障：① 终端敲 nvidia-smi 看有没有 N 卡与右上角 CUDA 上限；② 确认驱动版本 >= 450.80.02；③ Python 里看 torch.version.cuda 是否为 None（误装 CPU 版）或超过驱动上限。点下方一键切换常见翻车组合！',
+ f:()=>{const r=diagnose(hwKey,tb);return [{say:`<b>当前诊断码：</b><code>${r.code}</code> · <b>驱动上限：</b>CUDA ${r.maxC.toFixed(1)}`},{say:r.reason}]},
+ fw:'宿主机装齐依赖太麻烦？下一步看怎么用 Docker 一行把环境完整隔离起来。'},
+
+{t:'Docker 隔离与第 16 讲 CUDA_VISIBLE_DEVICES 编号重映射',on:['tower','gpus'],code:['dk0','vis0'],own:'dkCtrl',inset:'stack',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.06,.28,1)),
+ d:'多人共用服务器时，直接跑 docker run --gpus all pytorch/pytorch 省去配环境烦恼（看 3D 机箱套上蓝线框隔离罩）。跑多卡前设置 CUDA_VISIBLE_DEVICES="3,2,1,0"，右边 4 张卡的逻辑编号立刻倒排：程序里的 cuda:0 实际对应物理 3 号卡！',
+ f:()=>[{say:revVis?'<b>已设 VISIBLE="3,2,1,0"：</b>cuda:0→物理3 · cuda:1→物理2 · cuda:2→物理1 · cuda:3→物理0':'<b>默认顺序：</b>cuda:0→物理0 · cuda:1→物理1 · cuda:2→物理2 · cuda:3→物理3'}],
+ fw:'环境就绪！可前往第 0 层「一块内存」开课，或直奔第 8 层演练 4 卡 DDP 通信。'}
+];
+
+const EXPS={
+oldDrv:{t:'驱动 418.67 < 450.80.02 红警断点',no:1,step:1,on:['tower'],code:['chk0','chk1'],own:'quickFix',inset:'stack',
+ cam:()=>PTV.fit(S,[B.tower],PTV.dir(.1,.24,1)),
+ d:'已切到老旧驱动 418.67：第 2 层驱动板立刻变红卡断供电光流！把驱动切回 535.12，四层全绿恢复通电。',
+ f:()=>[{say:`<b>诊断：</b>${diagnose(hwKey,tb).reason}`}],
+ fw:'很多老机器装不上新 PyTorch，罪魁祸首往往是多年没升过的显卡驱动。'},
+cudaMis:{t:'驱动 460.32 硬装 cu121：版本越界冲突',no:2,step:1,on:['tower'],code:['chk0','chk1'],own:'quickFix',inset:'stack',
+ cam:()=>PTV.fit(S,[B.tower],PTV.dir(.1,.24,1)),
+ d:'驱动 460.32 最高只支持到 CUDA 11.0，但顶部装了 cu121 版 PyTorch——顶层亮红报警！要么升级驱动到 535+，要么重装对应低版本 CUDA 的 PyTorch。',
+ f:()=>[{say:`<b>诊断：</b>${diagnose(hwKey,tb).reason}`}],
+ fw:'PyTorch 官网安装命令器里的 cu118 / cu121 就是指它内置编译链接的 CUDA 版本。'},
+visRemap:{t:'CUDA_VISIBLE_DEVICES="3,2,1,0" 物理↔逻辑重映射',no:3,step:2,on:['tower','gpus'],code:['dk0','vis0'],own:'dkCtrl',inset:'stack',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.06,.28,1)),
+ d:'看右侧 4 张 GPU 卡牌：设置 CUDA_VISIBLE_DEVICES="3,2,1,0" 后，PyTorch 看到的逻辑编号永远从 cuda:0 重新排起，cuda:0 实际指向物理 3 号卡！',
+ f:()=>[{say:'<b>记住：</b>程序里用 <code>cuda:0</code> 就够了，物理卡选择交给环境变量！'}],
+ fw:'这条技巧在第 8 层单机抢占空闲卡跑 DDP 时每天都会用到。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  const r=diagnose(hwKey,tb);
+  add('chk0','nvidia-smi  # ① 看 GPU 型号、驱动版本与右上角最高 CUDA');
+  add('chk1','python -c "import torch; print(torch.cuda.is_available(), torch.version.cuda)"',`# → ${r.ok?'True':'False'} ${tb==='cpu'?'None':tb.replace('cu','')}`,1);
+  add('dk0',useDocker?'docker run --gpus all -it --rm -p 8888:8888 pytorch/pytorch:2.1.0-cuda11.8-cudnn8-runtime':'pip install torch --index-url https://download.pytorch.org/whl/cu118','# 推荐使用官方带 cu 标签镜像/源');
+  add('vis0',revVis?'CUDA_VISIBLE_DEVICES="3,2,1,0" python train.py  # cuda:0 → 物理 GPU 3':'CUDA_VISIBLE_DEVICES="0,1,2,3" python train.py  # 默认物理顺序');
+  return L;
+}
+
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 左侧：四层工作站机箱塔
+  MV.island(S,{group:'tower',x:-2.2,y:-1.2,z:0,w:3.4,d:2.4});
+  const tiers=['1. GPU 硬件','2. NVIDIA 驱动','3. 环境 / Docker','4. PyTorch 编译版'];
+  E.tiers=[];E.tierLbs=[];
+  tiers.forEach((nm,i)=>{
+    const y=-.75+i*.82;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(2.4,.44,1.2),new THREE.MeshLambertMaterial({color:0x00F2A9}));
+    m.position.set(-2.2,y,0);S.add('tower',m);E.tiers.push(m);
+    E.tierLbs.push(S.label(nm,[-2.2,y,.76],{group:'tower',cls:'sm'}));
+  });
+  E.dockerCage=PTV.viewCage(S,{group:'tower',x:-2.2,y:1.3,z:0,w:2.7,h:1.45,d:1.5,mode:'frag',wireColor:'#5FE3FF',label:'Docker --gpus all 隔离'});
+  E.dockerCage.mesh.userData.nvManual=true;E.dockerCage.edges.userData.nvManual=true;
+  E.towerTitle=S.label('',[-2.2,2.45,0],{group:'tower',cls:'ok'});
+
+  // 右侧：4 张物理 GPU 编号重映射展台
+  MV.island(S,{group:'gpus',x:3.2,y:-1.2,z:0,w:5.0,d:2.2});
+  E.gpuCards=[];E.gpuLbs=[];
+  for(let i=0;i<4;i++){
+    const x=1.4+i*1.2;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(.75,1.25,.42),new THREE.MeshLambertMaterial({color:0x38BDF8}));
+    m.position.set(x,-.4,0);S.add('gpus',m);E.gpuCards.push(m);
+    E.gpuLbs.push(S.label('',[x,.62,0],{group:'gpus',cls:'ac'}));
+  }
+  S.label('物理卡 ↔ PyTorch 逻辑编号',[3.2,1.65,0],{group:'gpus',cls:'sm'});
+
+  B.tower=PTV.b3(-4.2,-.2,-1.4,2.8,-1.3,1.3);
+  B.all=PTV.b3(-4.2,5.9,-1.4,2.8,-1.3,1.3);
+  S.box('all',{x:.8,y:.6,w:10.6,h:4.6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  const r=diagnose(hwKey,tb);
+  const topY=r.ok?1.75:(-.75+Math.max(0,r.failTier)*.82);
+  for(let k=0;k<3;k++)S.spark(V3(-2.2,-.95,.4),V3(-2.2,topY,.4),{delay:k*.18,color:r.ok?S.C.acc:S.C.neg,dur:.65});
+}
+
+function draw(){
+  if(!S)return;
+  const r=diagnose(hwKey,tb),hw=HW_PROFILES[hwKey];
+  E.tiers.forEach((m,i)=>{
+    const bad=!r.ok&&i>=r.failTier;
+    m.material.color.setHex(bad?(i===r.failTier?0xF43F5E:0x475569):0x00F2A9);
+  });
+  E.tierLbs[0].el.textContent=`1. GPU: ${hw.gpu==='none'?'无 N 卡':hw.gpu}`;
+  E.tierLbs[1].el.textContent=`2. 驱动: ${hw.drv?hw.drv.toFixed(2):'未安装'}`;
+  E.tierLbs[2].el.textContent=useDocker?'3. Docker (--gpus all)':'3. Conda 宿主机环境';
+  E.tierLbs[3].el.textContent=`4. PyTorch: ${tb}`;
+  E.dockerCage.mesh.visible=useDocker;E.dockerCage.edges.visible=useDocker;
+  if(E.dockerCage.lb)E.dockerCage.lb.el.style.display=useDocker?'':'none';
+  E.towerTitle.el.innerHTML=r.ok?'<b>cuda.is_available() == True</b>':'<b style="color:#FDA4AF">cuda.is_available() == False!</b>';
+  E.towerTitle.el.className='lb '+(r.ok?'ok':'err');
+
+  const map=revVis?[3,2,1,0]:[0,1,2,3];
+  for(let phys=0;phys<4;phys++){
+    const logical=map.indexOf(phys);
+    E.gpuCards[phys].material.color.setHex(logical===0?0x00F2A9:0x38BDF8);
+    E.gpuLbs[phys].el.innerHTML=`物理 #${phys}<br><b>cuda:${logical}</b>`;
+  }
+}
+
+function ui(){
+  const r=diagnose(hwKey,tb),hw=HW_PROFILES[hwKey];
+  $('#rAvail').textContent=r.ok?'True（就绪）':'False（异常）';
+  $('#rMaxC').textContent=r.maxC?`CUDA ${r.maxC.toFixed(1)}`:'无';
+  $('#rBld').textContent=tb;
+  $('#rMap').textContent=revVis?'物理 GPU 3':'物理 GPU 0';
+  $$('[data-hw]').forEach(b=>b.classList.toggle('on',b.dataset.hw===hwKey));
+  $$('[data-tb]').forEach(b=>b.classList.toggle('on',b.dataset.tb===tb));
+  $('#bDocker').classList.toggle('on',useDocker);
+  $('#bVis').classList.toggle('on',revVis);
+  if(hw.gpu==='none'){
+    $('#smiBox').innerHTML='<span class="bad">$ nvidia-smi\nNVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver.</span>';
+  }else{
+    $('#smiBox').innerHTML=`$ nvidia-smi\n| NVIDIA-SMI <b>${hw.drv.toFixed(2)}</b>    Driver Version: <b>${hw.drv.toFixed(2)}</b>    CUDA Version: <b>${r.maxC.toFixed(1)}</b> |\n| 0  ${hw.gpu}   24576MiB |  torch.cuda.is_available() → <b class="${r.ok?'':'bad'}">${r.ok?'True':'False'}</b> |`;
+  }
+  $('#errBox').hidden=r.ok;if(!r.ok)$('#errBox').textContent=`[${r.code}] ${r.reason}`;
+}
+
+function inset(k,svg,txt){
+  const r=diagnose(hwKey,tb);
+  txt.innerHTML=r.ok?'四层链路状态：<b style="color:#00F2A9">全线贯通</b>':'断点定位：<b style="color:#F43F5E">红柱层阻断</b>';
+  PTV.chart(svg,{x:[0,4],y:[0,1.2],l:24,xt:[[.5,'GPU'],[1.5,'驱动'],[2.5,'容器'],[3.5,'Torch']],yt:[0,1],grid:1,
+    bars:[0,1,2,3].map(i=>({x0:i+.2,x1:i+.8,y:(!r.ok&&i>=r.failTier)?.45:1,c:(!r.ok&&i===r.failTier)?'#F43F5E':(!r.ok&&i>r.failTier)?'#475569':'#00F2A9'}))});
+}
+
+const OWN={
+  quickFix:()=>`<div class="btns"><button type="button" data-p="ok" class="pri">健康组合 (535+cu118)</button><button type="button" data-p="old">旧驱动 418</button><button type="button" data-p="mis">驱动 460 + cu121</button><button type="button" data-p="cpu">误装 CPU 版</button></div>`,
+  dkCtrl:()=>`<div class="btns"><button type="button" data-do="dk" class="${useDocker?'pri':''}">${useDocker?'关闭 Docker 罩':'套上 Docker 隔离罩'}</button><button type="button" data-do="vis" class="${revVis?'pri':''}">${revVis?'恢复默认编号':'设 VISIBLE="3,2,1,0"'}</button></div>`
+};
+
+const LB1=PTV.lesson({
+  n:'b1',steps:STEPS,exps:EXPS,
+  groups:['tower','gpus'],base:['tower','gpus'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[1,2],hi:['Storage','model(x)'],note:{0:'先确保 Tensor 能安全 .to("cuda") 搬上显存',1:'数据搬到同一张卡',2:'模型搬到同一张卡'}}),
+  enter(s,{exp}){
+    if(exp==='oldDrv'){hwKey='rtx418';tb='cu118'}
+    else if(exp==='cudaMis'){hwKey='rtx460';tb='cu121'}
+    else if(exp==='visRemap'){hwKey='rtx535';tb='cu118';revVis=true}
+    else{hwKey='rtx535';tb='cu118'}
+  },
+  after(){pulse()}
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.hw){hwKey=t.dataset.hw;LB1.refresh(true);pulse()}
+  else if(t.dataset.tb){tb=t.dataset.tb;LB1.refresh(true);pulse()}
+  else if(t.dataset.p==='ok'){hwKey='rtx535';tb='cu118';LB1.refresh(true);pulse()}
+  else if(t.dataset.p==='old'){hwKey='rtx418';tb='cu118';LB1.refresh(true);pulse()}
+  else if(t.dataset.p==='mis'){hwKey='rtx460';tb='cu121';LB1.refresh(true);pulse()}
+  else if(t.dataset.p==='cpu'){hwKey='rtx535';tb='cpu';LB1.refresh(true);pulse()}
+  else if(t.id==='bDocker'||t.dataset.do==='dk'){useDocker=!useDocker;LB1.refresh(true)}
+  else if(t.id==='bVis'||t.dataset.do==='vis'){revVis=!revVis;LB1.refresh(true)}
+});
+LB1.start();
+}
+</script>
+</body>
+</html>

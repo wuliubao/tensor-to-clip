@@ -4,20 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>从一块内存到端到端训练：PyTorch 工程可视化交互课</title>
-<meta name="description" content="参照极客时间《PyTorch 深度学习实战》（方远 32 讲）重排的 3D 可视化交互工程课：1 块连续内存 + 5 行训练心跳 + 4 颗静默暗雷 + 6 套画风。">
+<meta name="description" content="参照极客时间《PyTorch 深度学习实战》（方远 32 讲）重排的 3D 可视化交互工程课：60 秒六画风开篇 + 1 块连续内存 + 5 行训练心跳 + 4 颗静默暗雷 + 14 层主线 + 汇总层 + 3 条支线。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
 <link rel="stylesheet" href="ptviz/ptviz.css">
 <style>
-.hero{padding:clamp(34px,6vw,68px) 0 clamp(24px,4vw,42px)}
-.hero h1{font-size:clamp(30px,5vw,52px);margin:0 0 12px}
-.hero .lead{font-size:clamp(16px,2vw,19px);color:var(--mute);max-width:68ch;margin:0 0 22px;line-height:1.7}
-.cta{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:26px}
-.cta a{display:inline-flex;align-items:center;padding:10px 18px;border-radius:10px;border:1px solid var(--bd);background:var(--hud);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.hero{padding:clamp(26px,4.5vw,52px) 0 clamp(22px,3.5vw,38px)}
+.hero h1{font-size:clamp(30px,5vw,50px);margin:0 0 10px}
+.hero .lead{font-size:clamp(15.5px,1.9vw,18.5px);color:var(--mute);max-width:72ch;margin:0 0 18px;line-height:1.7}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 20px}
+.cta a{display:inline-flex;align-items:center;padding:9px 16px;border-radius:10px;border:1px solid var(--bd);background:var(--hud);color:var(--ink);text-decoration:none;font-weight:600;font-size:14.5px}
 .cta a.pri{background:var(--acc);color:#04101F;border-color:var(--acc)}
 .cta a:hover{border-color:var(--acc)}
+/* 60 秒六画风开场舞台 */
+.open-box{border:1px solid var(--bd);border-radius:14px;overflow:hidden;background:var(--hud);margin:14px 0 18px}
+.open-stage{position:relative;height:clamp(290px,44vh,430px);background:#060A14}
+.open-pomo{position:relative;height:clamp(290px,44vh,430px);background:#F4EFE4}
+.open-pomo canvas{display:block;width:100%!important;height:100%!important}
+.open-badge{position:absolute;top:12px;left:14px;z-index:4;padding:5px 11px;border-radius:99px;background:rgba(6,10,20,.78);border:1px solid var(--bd);color:var(--acc);font:600 12.5px/1.3 "JetBrains Mono","Noto Sans SC",monospace}
+.open-pomo .open-badge{background:rgba(244,239,228,.9);border-color:#D6CBB8;color:#1C1917}
+.open-bar{padding:14px 16px;border-top:1px solid var(--bd);display:grid;gap:10px}
+.open-stops{display:flex;flex-wrap:wrap;gap:6px}
+.open-stops button{padding:6px 11px;border-radius:8px;border:1px solid var(--bd);background:#0A1222;color:var(--mute);font-size:13px;cursor:pointer;font-weight:600}
+.open-stops button.on{background:var(--acc);color:#04101F;border-color:var(--acc)}
+.open-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.open-row input[type=range]{flex:1;min-width:140px}
+.open-row button{padding:6px 12px;border-radius:8px;border:1px solid var(--bd);background:#0F1A2F;color:var(--ink);font-size:13px;cursor:pointer;font-weight:600}
+.open-row button.pri{background:var(--acc);color:#04101F;border-color:var(--acc)}
+.open-desc{margin:0;font-size:14.5px;color:var(--mute);line-height:1.65}
+.open-desc b{color:var(--ink)}
 .card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px}
 .card{border:1px solid var(--bd);border-radius:12px;background:var(--hud);padding:15px 17px}
 .card b{display:block;color:var(--ink);font-size:15.5px;margin-bottom:4px}
@@ -30,13 +47,38 @@
 <body>
 <header class="band hero"><div class="in">
   <h1>从一块内存到端到端训练</h1>
-  <p class="lead">一套用 Three.js 做的 PyTorch 工程可视化交互课，参照极客时间方远《PyTorch 深度学习实战》（32 讲）重新规划，与「从 y = kx + b 到 Transformer」「从多臂老虎机到 RLHF」「从一枚硬币到概率图」互补不重样。</p>
+  <p class="lead">一套用 Three.js 做的 PyTorch 工程可视化交互课，参照极客时间方远《PyTorch 深度学习实战》（32 讲）重新规划，与「从 y = kx + b 到 Transformer」「从多臂老虎机到 RLHF」「从一枚硬币到概率图」互补不重样。拖动下方滑块走完 6 站，60 秒看懂 6 套画风与整门课脉络：</p>
+
+  <!-- 60 秒六画风交互开篇（第1-5站深空舞台 + 第6站独立 pomo 宣纸画幅） -->
+  <div class="open-box">
+    <div class="open-stage" id="openStage"><div class="open-badge" id="openBadge">第 1 站 · pleintoon</div><div class="load" id="load">正在加载六画风交互开篇…</div></div>
+    <div class="open-pomo" id="openPomo" hidden><div class="open-badge">第 6 站 · pomo 独立宣纸画幅（不与 nnviz 混用）</div><div id="openPomoHost" style="width:100%;height:100%"></div></div>
+    <div class="open-bar">
+      <div class="open-stops" role="group" aria-label="六站开篇导航">
+        <button type="button" data-st="0" class="on">① 真的 (pleintoon)</button>
+        <button type="button" data-st="1">② 只剩数 (matrix-code)</button>
+        <button type="button" data-st="2">③ 戴上壳 (wireframe)</button>
+        <button type="button" data-st="3">④ 五步心跳 (mvworld+nnviz)</button>
+        <button type="button" data-st="4">⑤ 四卡齐跑 (DDP Ring)</button>
+        <button type="button" data-st="5">⑥ 几笔神韵 (独立 pomo)</button>
+      </div>
+      <div class="open-row">
+        <button type="button" id="oPrev">← 上一站</button>
+        <input type="range" id="oSlide" min="0" max="5" step="1" value="0" aria-label="拖动切换六画风开篇">
+        <button type="button" id="oNext">下一站 →</button>
+        <button type="button" id="oPlay" class="pri">自动播放 6 站</button>
+        <button type="button" id="oInk" hidden>重落一笔</button>
+      </div>
+      <p class="open-desc" id="openDesc"></p>
+    </div>
+  </div>
+
   <div class="cta">
     <a class="pri" href="layer0-memory.html">从第0层「一块内存」开始 →</a>
-    <a href="layer3-autograd.html">第3层：Autograd 动态图</a>
-    <a href="layer8-ddp.html">第8层：DP vs DDP 多卡通信</a>
-    <a href="layer10-segment.html">第10层：UNet 与暗雷三</a>
-    <a href="layer13-bart.html">第13层：BART 与泼墨收束</a>
+    <a href="summary.html">汇总层：PyTorch 工程全图</a>
+    <a href="branch2-debug.html">支线2：8 关真 Bug 抓虫靶场</a>
+    <a href="branch3-clip.html">支线3：CLIP 零样本与基础模型</a>
+    <a href="branch1-env.html">支线1：GPU 环境排障</a>
     <a href="https://github.com/wuliubao/bytes-to-model/blob/main/docs/plan.md" target="_blank" rel="noopener">完整方案 docs/plan.md</a>
   </div>
   <div class="five-wrap"><div class="five" id="heroFive"></div></div>
@@ -57,32 +99,240 @@
 <section class="band"><div class="in">
   <h2>贯穿全课的悬念：4 颗「不报错却翻车」的静默暗雷</h2>
   <div class="card-grid mines">
-    <div class="card"><span class="pill">暗雷一 · 第1层拆弹</span><b>RGB/BGR 反转与浅拷贝事故</b><p>训练用 Pillow 线上用 OpenCV，或可视化浅拷贝改花上一帧——零报错却全判错。</p></div>
-    <div class="card"><span class="pill">暗雷二 · 第5层拆弹</span><b>Resize(224) 裁残长海报</b><p>传整数只按短边等比缩放再 CenterCrop，长海报直接被切掉核心内容；外加漏 Normalize。</p></div>
-    <div class="card"><span class="pill">暗雷三 · 第4 / 10层拆弹</span><b>forward 现建层与忘切 eval()</b><p>精准复现专栏第 20 讲 UNet forward 内现建 BatchNorm2d 导致参数失踪的真 Bug。</p></div>
-    <div class="card"><span class="pill">暗雷四 · 第11–13层拆弹</span><b>漏 attention_mask 与 −100</b><p>变长文本不遮 &lt;pad&gt;、生成任务标签不把填充位设成 −100，模型全靠填充长度作弊。</p></div>
+    <div class="card"><span class="pill">暗雷一 · 第1层拆弹</span><b>RGB/BGR 反转与浅拷贝事故</b><p>训练用 Pillow 线上用 OpenCV，或可视化浅拷贝改花上一帧——零报错却从 98.5% 掉到 2.0%。</p></div>
+    <div class="card"><span class="pill">暗雷二 · 第5层拆弹</span><b>Resize(224) 裁残长海报</b><p>传整数只按短边等比缩放再 CenterCrop，长海报直接切掉 46.7% 画面；外加漏 Normalize。</p></div>
+    <div class="card"><span class="pill">暗雷三 · 第4 / 10层拆弹</span><b>forward 现建层与忘切 eval()</b><p>精准复现专栏第 20 讲 UNet forward 内现建 BatchNorm2d 导致 0/18 层入册的真 Bug。</p></div>
+    <div class="card"><span class="pill">暗雷四 · 第11–13层拆弹</span><b>漏 attention_mask 与 −100</b><p>变长文本不遮 &lt;pad&gt; 偷走 60% 注意力；摘要标签不设 −100 让有效词梯度稀释到 40%。</p></div>
   </div>
 </div></section>
 
 <section class="band flow"><div class="in">
   <div class="route" style="margin-top:0">
-    <h2>整条路线（14 层主线全贯通 + 汇总层与 3 条支线）</h2>
-    <p>全线 14 层主线（第 0–13 层：张量地基、训练引擎、多卡扩容、CV/NLP 五大实战及独立 <code>pomo</code> 水墨收束）已全部上线，点击任意一层即可进入交互实验；汇总层与 3 条支线将随后补齐。</p>
+    <h2>全课完整路线（14 层主线 + 汇总层 + 3 条支线 · 全部上线）</h2>
+    <p>全课 18 个交互学习页已全部贯通并完成 Python↔JS 数值对数校验，点击任意一层或支线即可开始交互实验。</p>
     <div class="crs" id="route"></div>
   </div>
   <p class="note" style="margin-top:28px;padding-top:16px;border-top:1px solid var(--bd)">共建署名：主作者 <a href="https://github.com/wuliubao" target="_blank" rel="noopener" style="color:var(--acc)">wuliubao</a> · AI 共同作者 Antigravity (Gemini) · <a href="https://github.com/wuliubao/bytes-to-model" target="_blank" rel="noopener" style="color:var(--ink)">GitHub 仓库</a></p>
 </div></section>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pleintoon--v1.1.0/plugins/pleintoon/skills/pleintoon-render-style/assets/pleintoon/pleintoon.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@matrix-code--v1.2.0/plugins/matrix-code/skills/matrix-code-render-style/assets/matrix/matrix-code.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pomo--v1.0.0/plugins/pomo/skills/pomo-render-style/assets/pomo/pomo.js"></script>
 <script src="ptviz/ptviz.js"></script>
 <script src="ptviz/route.js"></script>
 <script>
-PTV.fiveLines(document.getElementById('heroFive'),{
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3;
+
+PTV.fiveLines($('#heroFive'),{
   mem:true,lines:[1,2,3,4,5],
   hi:['Storage','loader','model(x)','criterion','zero_grad()','backward()','optimizer.step()'],
   note:{0:'一切张量的底层真相',1:'第5、11层',2:'第4、6、9–13层',3:'第4、10、12、13层',4:'第3、8层',5:'第4、12层'}
 });
-PTV.route(document.getElementById('route'),-1);
+PTV.route($('#route'),-1);
+
+/* ---------- 六站开篇文案 ---------- */
+const OPEN_STOPS=[
+  {badge:'第 1 站 · pleintoon（现实世界）',on:['hero'],
+   desc:'<b>真的：</b>一只赛璐璐暖橘小猫蹲在极客时间海报旁，上方浮着一句英文影评 "This film is terrible!"——这是人眼看到的真实世界。'},
+  {badge:'第 2 站 · matrix-code（底层字节流）',on:['hero','mem'],
+   desc:'<b>只剩数：</b>一旦读进电脑，世界瞬间化作绿色流动字节（matrix-code），底部拉出一条连续一维 Storage——计算机不认识猫，只认识连续内存里的 uint8 数字！'},
+  {badge:'第 3 站 · wireframe（逻辑视图壳）',on:['mem','cage'],
+   desc:'<b>戴上壳：</b>底层字节纹丝不动，上方套起 (3, 256, 256) 与 stride 步长线框壳（wireframe）——permute 和 view 都是换壳不搬家！'},
+  {badge:'第 4 站 · mvworld + nnviz（5 行训练心跳）',on:['hb'],
+   desc:'<b>五步心跳：</b>张量滑上石台，穿过方块墙向前算（蓝光），算出误差后品红梯度沿 Autograd 动态图倒飞回来，青绿光闪烁拧动权重！'},
+  {badge:'第 5 站 · mvworld + nnviz（4 卡 DDP Ring）',on:['ddp'],
+   desc:'<b>四卡齐跑：</b>一块卡装不下？一分为四变成 4 座 GPU 机柜石岛，反向时沿青绿 Ring All-Reduce 环状同步，四根显存柱整齐持平！'},
+  {badge:'第 6 站 · pomo（独立宣纸画幅）',on:[],
+   desc:'<b>几笔神韵：</b>退去所有网格与数字，在独立宣纸画布上由 pomo.js 泼墨勾出小猫神韵与竖排题款「猫·九成九 / 差评·八成九」——19 万个数字训练完留下的，正是这几笔认得出的抽象精华！'}
+];
+
+let curStop=0,timer=null,S=null,codeFX=null,pomoInit=false,ink=null,inkSeed=1,inkScene=null,inkCam=null,inkRend=null;
+const B={};
+
+/* ---------- 搭建第 1–5 站主舞台（先 Wireframe 后 MatrixCode） ---------- */
+function buildOpening(){
+  if(!window.THREE||!window.NV||!window.MV)return;
+  try{
+    MV.theme('dusk');
+    S=NV.stage($('#openStage'),{floor:-2.2,maxParticles:650});
+    MV.view(S,'raised',{fov:30});
+
+    // 1) pleintoon 小猫 + 橙色海报主角
+    let toonOk=false;
+    if(window.PT){
+      try{
+        PT.init(S.renderer);
+        PT.air({sun:[-6,7,4],ambUp:[.72,.74,.92],ambDown:[.56,.58,.78],rim:'#ffe8cc'});
+        PT.uniforms.uRimK.value=.35;
+        const no=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);no.needsUpdate=true;
+        PT.uniforms.uShadowA.value=PT.uniforms.uShadowB.value=no;
+        S.onFrame(t=>{PT.uniforms.uTime.value=t;PT.uniforms.uPx.value=S.renderer.getPixelRatio()});
+        toonOk=true;
+      }catch(_){}
+    }
+    const mat=(hex,flat)=>toonOk?PT.toon(hex,{flat:!!flat,rim:.9,stroke:1.1}):new THREE.MeshLambertMaterial({color:hex});
+    const hero=new THREE.Group();hero.position.set(0,-.4,0);
+    const fur=mat('#EA8A34'),belly=mat('#F6E8CD'),eye=mat('#16181E',true);
+    const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,rz=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.z=rz;hero.add(o)};
+    add(new THREE.SphereGeometry(.5,20,14),fur,.65,.55,.1,.95,1.08,.85);
+    add(new THREE.SphereGeometry(.36,16,12),belly,.65,.48,.3,.82,.92,.65);
+    add(new THREE.SphereGeometry(.42,20,14),fur,.65,1.25,.14,1.04,.96,.95);
+    add(new THREE.ConeGeometry(.16,.34,12),fur,.38,1.68,.12,1,1,1,.25);
+    add(new THREE.ConeGeometry(.16,.34,12),fur,.92,1.68,.12,1,1,1,-.25);
+    add(new THREE.SphereGeometry(.055,10,8),eye,.5,1.3,.52);
+    add(new THREE.SphereGeometry(.055,10,8),eye,.8,1.3,.52);
+    const poster=new THREE.Mesh(new THREE.BoxGeometry(1.05,1.45,.12),mat('#F97316'));
+    poster.position.set(-.8,.85,-.1);poster.rotation.y=.2;hero.add(poster);
+    const stripe=new THREE.Mesh(new THREE.BoxGeometry(.7,.24,.14),mat('#FFF7ED',true));
+    stripe.position.set(-.8,1.15,-.1);stripe.rotation.y=.2;hero.add(stripe);
+    hero.userData.matrixCode=false;
+    S.add('hero',hero);
+    MV.island(S,{group:'hero',x:0,y:-.6,z:0,w:3.6,d:2.2});
+    S.label('"This film is terrible!"',[0,2.1,0],{group:'hero',cls:'ac'});
+
+    // 2) 底层一维连续字节条
+    const strip=PTV.memoryStrip(S,{group:'mem',n:8,x:0,y:-1.1,z:1.2,cell:.58,gap:.06,h:.26,prefix:'',matrix:false});
+    strip.set([235,138,52,24,38,68,246,232],{scale:255,fmt:v=>String(v)});
+    S.label('连续物理内存 Storage (uint8 字节流)',[0,-1.6,1.7],{group:'mem',cls:'ok'});
+
+    // 3) wireframe 逻辑视图壳
+    PTV.viewCage(S,{group:'cage',x:0,y:.65,z:0,w:4.2,h:1.9,d:1.3,mode:'frag',wireColor:'#5FE3FF',label:'逻辑视图壳 (3, 256, 256) · stride 不搬家'});
+
+    // 4) 5 行心跳舞台
+    MV.island(S,{group:'hb',x:0,y:-.8,z:0,w:7.8,d:2.4});
+    const wIn=NV.wall(S,{id:'hb',x:-2.6,y:.65,rows:3,cols:3,cell:.38,scale:2,depth:[.14,.42],label:'输入 x'});wIn.set([[1.2,-.4,.8],[.5,1.6,-.3],[-.7,.9,1.1]]);
+    const wW=NV.wall(S,{id:'hb',x:0,y:.65,rows:3,cols:3,cell:.38,scale:2,depth:[.14,.42],mat:'vox',label:'权重 W'});wW.set([[.8,.5,-.6],[-.4,1.1,.7],[.9,-.5,1.2]]);
+    const wOut=NV.wall(S,{id:'hb',x:2.6,y:.65,rows:3,cols:1,cell:.42,scale:2,depth:[.14,.42],label:'预测 / Loss'});wOut.set([[1.4],[-.5],[.9]]);
+    PTV.tube(S,'hb',[V3(-1.8,.65,0),V3(-.8,.65,0)],0x38BDF8,.8,.032);
+    PTV.tube(S,'hb',[V3(.8,.65,0),V3(1.9,.65,0)],0x38BDF8,.8,.032);
+    PTV.tube(S,'hb',[V3(2.2,1.35,0),V3(0,1.95,0),V3(-2.2,1.35,0)],0xF43F5E,.82,.032);
+
+    // 5) 4 卡 DDP Ring All-Reduce
+    const gp=[[-2.2,1.1],[2.2,1.1],[2.2,-1.2],[-2.2,-1.2]];
+    gp.forEach(([gx,gz],i)=>{
+      MV.island(S,{group:'ddp',x:gx,y:-.85,z:gz,w:2.0,d:1.6});
+      MV.pillar(S,{group:'ddp',at:[gx,-.85,gz],size:.62,scale:8192,maxH:1.8,kind:'sign',value:3998});
+      S.label(`<b>GPU ${i}</b> · 3,998 MB`,[gx,1.25,gz],{group:'ddp',cls:'ok'});
+      const nb=gp[(i+1)%4];
+      PTV.tube(S,'ddp',[V3(gx,.75,gz),V3((gx+nb[0])/2,1.15,(gz+nb[1])/2),V3(nb[0],.75,nb[1])],0x34D399,.88,.036);
+    });
+
+    B.hero=PTV.b3(-2.4,2.4,-1.0,2.4,-1.4,1.6);
+    B.mem=PTV.b3(-3.0,3.0,-1.8,2.4,-1.4,2.2);
+    B.hb=PTV.b3(-4.2,4.2,-1.0,2.3,-1.3,1.3);
+    B.ddp=PTV.b3(-3.6,3.6,-1.1,2.0,-2.3,2.3);
+    S.box('all',{x:0,y:.4,w:9.0,h:4.2});
+    MV.stars(S);
+    // 严格遵守顺序：先装 Wireframe，再装 MatrixCode！
+    PTV.ensureWire(S);
+    if(window.MatrixCode){
+      codeFX=MatrixCode.stage(S,{mode:'env',size:6.2});
+      codeFX.to(0,0);
+    }
+    const ld=$('#load');if(ld)ld.remove();
+  }catch(e){console.error(e);const ld=$('#load');if(ld)ld.textContent='3D 开篇加载失败，下方课程卡片仍可正常点击。'}
+}
+
+/* ---------- 第 6 站独立 pomo 宣纸画幅（完全独立 WebGLRenderer，绝不与 nnviz 混用） ---------- */
+function ensurePomo(){
+  if(pomoInit||!window.THREE)return;
+  pomoInit=true;
+  const host=$('#openPomoHost');
+  const w=host.clientWidth||860,h=host.clientHeight||380,aspect=h/w;
+  inkRend=new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true});
+  inkRend.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  inkRend.setSize(w,h,false);
+  inkRend.setClearColor(0xF4EFE4,1);
+  host.innerHTML='';host.appendChild(inkRend.domElement);
+
+  inkScene=new THREE.Scene();inkScene.background=new THREE.Color(0xF4EFE4);
+  inkCam=new THREE.PerspectiveCamera(32,1/aspect,0.1,60);
+  inkCam.position.set(0.3,1.5,7.8);inkCam.lookAt(0,0.75,0);
+  const sun=new THREE.DirectionalLight(0xffffff,1.15);sun.position.set(-4,7,5);inkScene.add(sun);
+  inkScene.add(new THREE.AmbientLight(0xffffff,0.45));
+
+  const mDark=new THREE.MeshLambertMaterial({color:0x1C1E20});
+  const mPale=new THREE.MeshLambertMaterial({color:0x9BA0A6});
+  const mBlank=new THREE.MeshLambertMaterial({color:0xF4EFE4});
+  // 留白肚皮的写意小猫
+  const cat=new THREE.Group();cat.position.set(-0.6,-0.1,0);cat.userData.pomo='dark';
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.85,18,14),mDark);body.position.set(0,0.72,0);body.scale.set(0.95,1.15,0.85);cat.add(body);
+  const belly=new THREE.Mesh(new THREE.SphereGeometry(0.55,14,12),mBlank);belly.position.set(0.05,0.62,0.42);belly.userData.pomo='blank';cat.add(belly);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.62,18,14),mDark);head.position.set(0.14,1.82,0.1);cat.add(head);
+  const e1=new THREE.Mesh(new THREE.ConeGeometry(0.22,0.5,8),mDark);e1.position.set(-0.18,2.42,0.08);e1.rotation.z=.22;cat.add(e1);
+  const e2=new THREE.Mesh(new THREE.ConeGeometry(0.22,0.5,8),mDark);e2.position.set(0.46,2.42,0.08);e2.rotation.z=-.22;cat.add(e2);
+  const tail=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V3(-.65,.2,0),V3(-1.35,.55,.1),V3(-1.4,1.35,.15)]),14,.1,8,false),mDark);
+  tail.userData.pomo='line';cat.add(tail);
+  inkScene.add(cat);
+  // 远山淡墨
+  const hill=new THREE.Mesh(new THREE.ConeGeometry(2.5,2.4,7),mPale);hill.position.set(2.4,0.4,-3.2);hill.scale.set(1.5,1,.7);hill.userData.pomo='pale';inkScene.add(hill);
+
+  if(window.Pomo){
+    try{
+      ink=new Pomo(THREE,inkRend,{width:920,aspect});
+      paintStop6();
+      (function loop(){requestAnimationFrame(loop);if(curStop===5&&ink){ink.tick();ink.show()}})();
+      return;
+    }catch(err){console.warn(err)}
+  }
+  inkRend.render(inkScene,inkCam);
+}
+function paintStop6(){
+  if(ink)ink.paint(inkScene,inkCam,{free:0.68,dense:0.04,light:0.76,seed:inkSeed,words:'猫九成九 差评八成九',sign:'从一块内存到端到端训练',chop:'火炬'});
+}
+
+function goStop(idx){
+  curStop=(idx+6)%6;
+  const st=OPEN_STOPS[curStop];
+  $('#openBadge').textContent=st.badge;
+  $('#openDesc').innerHTML=st.desc;
+  $('#oSlide').value=curStop;
+  $$('[data-st]').forEach(b=>b.classList.toggle('on',+b.dataset.st===curStop));
+  const isPomo=curStop===5;
+  $('#openStage').hidden=isPomo;
+  $('#openPomo').hidden=!isPomo;
+  $('#oInk').hidden=!isPomo;
+  if(isPomo){ensurePomo();if(ink)paintStop6();return}
+  if(!S)return;
+  S.clearSparks();
+  ['hero','mem','cage','hb','ddp'].forEach(g=>S.show(g,st.on.includes(g),curStop===0?-1:.25));
+  if(codeFX)codeFX.to(curStop===1?1:0,1.2);
+  const box=curStop===0?B.hero:curStop<=2?B.mem:curStop===3?B.hb:B.ddp;
+  S.fly(PTV.fit(S,[box],PTV.dir(.06,.28,1)));
+  if(curStop===3){
+    for(let k=0;k<3;k++){
+      S.spark(V3(-2.0,.65,0),V3(2.2,.65,0),{delay:k*.22,color:S.C.fwd,dur:.65});
+      S.spark(V3(2.2,1.35,0),V3(-2.2,1.35,0),{delay:.4+k*.22,color:S.C.gP,dur:.7});
+    }
+  }else if(curStop===4){
+    const gp=[[-2.2,1.1],[2.2,1.1],[2.2,-1.2],[-2.2,-1.2]];
+    gp.forEach((a,i)=>{const b=gp[(i+1)%4];S.spark(V3(a[0],.75,a[1]),V3(b[0],.75,b[1]),{delay:i*.18,color:S.C.res,dur:.65})});
+  }
+}
+
+buildOpening();
+goStop(0);
+
+$('#oSlide').addEventListener('input',e=>{stopPlay();goStop(+e.target.value)});
+$('#oPrev').addEventListener('click',()=>{stopPlay();goStop(curStop-1)});
+$('#oNext').addEventListener('click',()=>{stopPlay();goStop(curStop+1)});
+$('#oInk').addEventListener('click',()=>{inkSeed++;paintStop6()});
+$$('[data-st]').forEach(b=>b.addEventListener('click',()=>{stopPlay();goStop(+b.dataset.st)}));
+function stopPlay(){if(timer){clearInterval(timer);timer=null;$('#oPlay').textContent='自动播放 6 站'}}
+$('#oPlay').addEventListener('click',()=>{
+  if(timer){stopPlay();return}
+  $('#oPlay').textContent='暂停播放';
+  goStop((curStop+1)%6);
+  timer=setInterval(()=>goStop((curStop+1)%6),3800);
+});
+}
 </script>
 </body>
 </html>

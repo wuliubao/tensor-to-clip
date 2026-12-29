@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 支线3：多模态与基础模型跃迁（CLIP 零样本分类 + Scaling Laws）</title>
+<meta name="description" content="对齐加餐《基础模型》与结束语：把视觉编码器与文本编码器并排拼成 CLIP 图文双塔，实算 6×6 余弦相似度热力图、亲测零样本中文提示词分类，并拖动 Scaling Laws 三旋钮观察幂律降损。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+<style>
+.prompt-bar{display:flex;gap:8px;margin-top:8px;align-items:center}
+.prompt-bar input{flex:1;min-width:160px;padding:7px 11px;border-radius:8px;border:1px solid var(--bd);background:#081020;color:var(--ink);font:13.5px/1.4 "Noto Sans SC",sans-serif}
+.prompt-bar input:focus{outline:none;border-color:var(--acc)}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>支线3：多模态与基础模型跃迁（CLIP 零样本分类 + Scaling Laws）</h1>
+<p>前 13 层里，我们分别练过看图的卷积/ViT 和读字的 BERT。把它们左右并排架进同一个向量空间，就是加餐《基础模型》里的跨模态明星 <strong>CLIP</strong>——<strong>一行微调都不跑，直接拿自然语言提示词就能做零样本图像分类</strong>！再拧动 <strong>Scaling Laws</strong> 三旋钮，看透基础模型时代的底层规律。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 CLIP 双塔与 6×6 余弦热力图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="零样本概率与 Scaling Laws 曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#EA8A34"></i>赛璐璐主角：视觉塔图像输入 · <i style="background:var(--pos)"></i>6×6 余弦相似度矩阵（对角线亮爆） · <i style="background:var(--acc)"></i>零样本最高命中概率 · <i style="background:#A78BFA"></i>文本塔 Prompt 编码</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前测试图 / 命中提示</span><output id="rHit">橘猫 → 一只橘色小猫</output></div>
+      <div class="big"><span>零样本最高概率 (0 轮微调)</span><output id="rProb">97.98%</output></div>
+      <div><span>对角 / 非对角余弦均值</span><output id="rCos">0.9989 / 0.2671</output></div>
+      <div><span>Scaling Loss L(N,D,C)</span><output id="rLoss">4.0836 (7B)</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="选测试图像">
+        <span>视觉输入</span>
+        <button type="button" data-im="0" class="on">橘猫</button>
+        <button type="button" data-im="1">柯基犬</button>
+        <button type="button" data-im="2">极客海报</button>
+        <button type="button" data-im="3">跑车</button>
+        <button type="button" data-im="4">红苹果</button>
+        <button type="button" data-im="5">笔记本</button>
+      </div>
+      <div class="prompt-bar">
+        <span style="font-size:13px;color:var(--mute);white-space:nowrap">自由提示词</span>
+        <input type="text" id="txtPrompt" value="一只橘色小猫的照片" placeholder="试试输入：柯基犬 / 极客海报 / 红苹果 / 电脑">
+        <button type="button" id="bMatch" class="pri">跨模态匹配</button>
+      </div>
+      <label class="row"><span>参数 N</span><input type="range" id="sN" min="0" max="2" step="1" value="1"><output id="oN">7B</output></label>
+      <label class="row"><span>数据 D</span><input type="range" id="sD" min="0" max="2" step="1" value="1"><output id="oD">140B tok</output></label>
+      <label class="row"><span>算力 C</span><input type="range" id="sC" min="0" max="2" step="1" value="1"><output id="oC">100 PF-d</output></label>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>CLIP 对称对比学习与零样本推理核心 6 行，所有余弦矩阵、Softmax 概率与 Scaling Loss 与 ref/branch3.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="CLIP 零样本分类与对比学习 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">CLIP 图文双塔总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>零样本跨模态认图：选“柯基犬”或“极客海报”，0 轮微调直接 96%–99% 命中！</b>点切换不同图像，看中间 6×6 余弦热力图主对角线精准亮起（均分 0.9989），连猫和狗语义相近（0.6014）也被自动编码进几何距离！</span><button type="button" data-try="zeroShot">设好这个场景</button></li>
+    <li><span><b>亲手输一句自定义中文提示词做跨模态检索！</b>试试在输入框敲「写代码的电脑」或「橙色课程海报」，点击匹配，文本塔立刻在 6 张图里揪出最配的那张！</span><button type="button" data-try="customTxt">设好这个场景</button></li>
+    <li><span><b>拧动 Scaling Laws 三旋钮：0.1B → 7B → 175B 幂律降损</b>把参数 N、数据 D、算力 C 一起推到最大档，测试损失沿幂律从 11.2015 一路跌到 2.6225——这就是基础模型时代诞生的算力经济学！</span><button type="button" data-try="scaleMax">设好这个场景</button></li>
+  </ol>
+  <p class="note">6×6 余弦相似度矩阵、温度系数 logit_scale=10.0 的 Softmax 概率与 Scaling Loss 均与 ref/branch3.py 逐位一致。</p>
+</div>
+<div>
+  <h2>全课终点，也是你新项目的起点</h2>
+  <div class="parts">
+    <div><b>对比学习核心一行</b><span>把 N 对图文编码归一化后做矩阵乘法 logits = I_e @ T_e.T * exp(t)，拉近对角线、推远非对角线！</span></div>
+    <div><b>视觉 + 文本合流</b><span>视觉塔（第9层）与文本塔（第12层）在 CLIP 里首次握手，奠定了 GPT-4V / Gemini 多模态原生理解的基石。</span></div>
+    <div><b>回到汇总层查全局</b><span>随时打开 <a href="summary.html" style="color:var(--acc)">summary.html</a> 翻阅 5 行换零件控制台、4 颗排雷台和工程选型决策树。</span></div>
+    <div><b>回到首页重温六画风</b><span>回到 <a href="index.html" style="color:var(--acc)">index.html</a> 一分钟滑过六套画风开场，回顾从 24 字节到基础模型的全程。</span></div>
+  </div>
+</div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pleintoon--v1.1.0/plugins/pleintoon/skills/pleintoon-render-style/assets/pleintoon/pleintoon.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,live=NV.live;
+
+/* ---------- 与 ref/branch3.py 逐位一致的 CLIP 向量与 Scaling Laws ---------- */
+const ITEMS=[
+  {id:'cat',img:'橘猫',txt:'一只橘色小猫的照片',kw:['猫','橘','小猫','cat','kitten'],vi:[0.92,0.30,0.08,0.05,0.14,0.04],vt:[0.90,0.34,0.06,0.04,0.12,0.05]},
+  {id:'dog',img:'柯基犬',txt:'一只彭布罗克柯基犬',kw:['狗','柯基','犬','dog','corgi'],vi:[0.34,0.91,0.07,0.06,0.10,0.05],vt:[0.31,0.93,0.05,0.05,0.08,0.04]},
+  {id:'poster',img:'极客海报',txt:'极客时间橙色课程海报',kw:['海报','极客','课程','橙色','poster'],vi:[0.06,0.05,0.94,0.12,0.08,0.28],vt:[0.08,0.04,0.92,0.10,0.06,0.32]},
+  {id:'car',img:'跑车',txt:'公路上行驶的红色跑车',kw:['车','跑车','公路','汽车','car'],vi:[0.04,0.07,0.14,0.95,0.05,0.22],vt:[0.05,0.06,0.12,0.94,0.06,0.24]},
+  {id:'apple',img:'红苹果',txt:'桌上一个新鲜的红苹果',kw:['苹果','水果','红苹果','apple'],vi:[0.16,0.09,0.08,0.04,0.96,0.09],vt:[0.14,0.08,0.10,0.05,0.95,0.11]},
+  {id:'laptop',img:'笔记本',txt:'写 PyTorch 代码的电脑',kw:['电脑','笔记本','代码','pytorch','laptop'],vi:[0.05,0.04,0.30,0.20,0.10,0.92],vt:[0.04,0.05,0.28,0.18,0.09,0.94]}
+];
+const norm=v=>{const s=Math.sqrt(v.reduce((a,x)=>a+x*x,0));return v.map(x=>x/s)};
+const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+const softmax=zs=>{const m=Math.max(...zs),ex=zs.map(z=>Math.exp(z-m)),s=ex.reduce((a,b)=>a+b,0);return ex.map(v=>v/s)};
+const IMGS=ITEMS.map(it=>norm(it.vi)),TXTS=ITEMS.map(it=>norm(it.vt));
+const COS_MAT=IMGS.map(vi=>TXTS.map(vt=>+dot(vi,vt).toFixed(4)));
+const PROB_MAT=COS_MAT.map(row=>softmax(row.map(c=>c*10)).map(p=>+p.toFixed(4)));
+
+const N_VALS=[0.1,7.0,175.0],D_VALS=[1.0,140.0,3000.0],C_VALS=[1.0,100.0,3000.0];
+function scaleLoss(ni,di,ci){
+  const nm=N_VALS[ni]*1000,dm=D_VALS[di]*1000,cf=C_VALS[ci];
+  return +(1.69+24*Math.pow(nm,-.34)+28*Math.pow(dm,-.28)+0.45*Math.pow(cf,-.18)).toFixed(4);
+}
+function matchPrompt(str){
+  const q=str.toLowerCase();
+  let best=0,hits=0;
+  ITEMS.forEach((it,i)=>{const h=it.kw.filter(k=>q.includes(k)).length;if(h>hits){hits=h;best=i}});
+  return best;
+}
+
+let curImg=0,nIdx=1,dIdx=1,cIdx=1;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'CLIP 图文双塔总览',on:['vis','mat','txt'],code:['c0','c1','c2'],inset:'prob',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.03,.26,1)),
+ d:'左塔是视觉编码器（看 6 张图），右塔是文本编码器（读 6 句描述），中间是 6×6 的余弦相似度矩阵热力图。经 4 亿图文对对比训练后，匹配图文落进共享空间的同一方向——主对角线均分飙到 0.9989！',
+ f:()=>[
+   '\\text{sim}(I_i, T_j) = \\frac{v_i\\cdot t_j}{\\|v_i\\|\\|t_j\\|}\\quad(\\text{对角线均分 }\\textcolor{#00F2A9}{0.9989}\\text{ vs 非对角 }0.2671)',
+   {say:`当前图像「<b>${ITEMS[curImg].img}</b>」零样本命中「<b>${ITEMS[curImg].txt}</b>」：<b>${(PROB_MAT[curImg][curImg]*100).toFixed(2)}%</b>`}
+ ],
+ fw:'无需为每个新类别重新标注和换头微调——只要写一句自然语言描述，就能直接零样本识别！'},
+
+{t:'零样本分类原理：把类别名写进 Prompt 算内积',on:['vis','mat','txt'],code:['c1','c2'],own:'imgSel',inset:'prob',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'传统分类（第 9 层）把类别写死在 Linear(1280, 2) 里，加一个新类就得重新标图重训；CLIP 直接把所有候选类别写成一句话（"一只XX的照片"）丢进文本塔，谁和图像向量内积最大就判给谁！在输入框试试任意中文词！',
+ f:()=>[
+   `P(T_j\\mid I_{\\text{${ITEMS[curImg].img}}}) = \\text{softmax}(10\\cdot \\cos(v, t_j)) = ${live((PROB_MAT[curImg][curImg]*100).toFixed(2)+'\\%')}`,
+   {say:'注意猫与狗的非对角余弦为 <b>0.6014</b>，远高于猫与跑车的 <b>0.1435</b>——语义拓扑自然涌现！'}
+ ],
+ fw:'图文双塔的成功证明：只要规模够大、自监督目标够通用，模型就能获得惊人的零样本泛化能力。'},
+
+{t:'Scaling Laws：算力、数据、参数三旋钮的幂律时代',on:['vis','mat','txt'],code:['sc0'],own:'scCtrl',inset:'scale',
+ cam:()=>PTV.fit(S,[B.mat],PTV.dir(.05,.24,1)),
+ d:'加餐《基础模型》揭示了 AI 范式跃迁的底层引擎：测试损失随参数量 N、数据量 D、算力 C 呈平滑幂律下降（0.1B: 11.20 → 7B: 4.08 → 175B: 2.62），催生出通用大模型时代。拖动三根旋钮，感受幂律缩放的威力！',
+ f:()=>[
+   `L(N=${N_VALS[nIdx]}\\text{B},\\ D=${D_VALS[dIdx]}\\text{B},\\ C=${C_VALS[cIdx]}) = ${live(scaleLoss(nIdx,dIdx,cIdx).toFixed(4))}`,
+   {say:'参数、数据、算力三者必须协同放大（Chinchilla 定律），单拉一维很快撞瓶颈！'}
+ ],
+ fw:'至此，全课 14 层主线 + 汇总层 + 3 条支线全部收官！欢迎前往汇总层或首页随时回顾。'}
+];
+
+const EXPS={
+zeroShot:{t:'零样本命中：柯基犬 96.44% / 极客海报 98.57%（0 轮微调！）',no:1,step:1,on:['vis','mat','txt'],code:['c1','c2'],own:'imgSel',inset:'prob',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'已切到“极客海报”：零轮微调下，视觉向量与文本“极客时间橙色课程海报”余弦达 0.9984，零样本 Softmax 概率高达 98.57%！',
+ f:()=>[{say:`<b>${ITEMS[curImg].img}</b> → 零样本命中概率 <b>${(PROB_MAT[curImg][curImg]*100).toFixed(2)}%</b>`}],
+ fw:'对比第 9 层手动搜集海报图再微调 EfficientNet，这就是基础模型带来的降维打击。'},
+customTxt:{t:'自定义中文提示词跨模态检索',no:2,step:1,on:['vis','mat','txt'],code:['c1','c2'],own:'imgSel',inset:'prob',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'已在提示词框填入「写 PyTorch 代码的电脑」，点击「跨模态匹配」立刻定位到第 6 张“笔记本”图像（概率 97.37%）！你也可以改写任何词再测。',
+ f:()=>[{say:`当前匹配图像：<b>${ITEMS[curImg].img}</b> · 概率 <b>${(PROB_MAT[curImg][curImg]*100).toFixed(2)}%</b>`}],
+ fw:'向量检索库（如 Faiss）结合 CLIP，几毫秒就能在百万图库里以文搜图。'},
+scaleMax:{t:'Scaling Laws 三旋钮拉满：175B + 3000B tokens',no:3,step:2,on:['vis','mat','txt'],code:['sc0'],own:'scCtrl',inset:'scale',
+ cam:()=>PTV.fit(S,[B.mat],PTV.dir(.05,.24,1)),
+ d:'已将 N、D、C 全部拉满：幂律损失从 0.1B 的 11.2015 暴降至 2.6225！这也是为什么全行业从单任务小模型转向基础模型底座。',
+ f:()=>[{say:`当前 Scaling Loss = <b>${scaleLoss(nIdx,dIdx,cIdx)}</b>（vs 0.1B 小模型 11.2015）`}],
+ fw:'即使站在百亿基础模型时代，底层的每一步训练和推理依然跑在你刚学透的 PyTorch 张量与 5 行心跳上。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('c0','I_e = F.normalize(vision_encoder(images), dim=-1)   # (6, d)');
+  add('c1','T_e = F.normalize(text_encoder(prompts), dim=-1)    # (6, d)');
+  add('c2','logits = (I_e @ T_e.T) * 10.0  # 6×6 余弦相似度 × 温度系数',`# 命中 ${ITEMS[curImg].img} = ${(PROB_MAT[curImg][curImg]*100).toFixed(2)}%`,1);
+  add('sc0',`# Scaling Laws: N=${N_VALS[nIdx]}B, D=${D_VALS[dIdx]}B, C=${C_VALS[cIdx]} PF-days`,`# L(N,D,C) = ${scaleLoss(nIdx,dIdx,cIdx)}`,1);
+  return L;
+}
+
+function buildToonCat(S){
+  let toonOk=false;
+  if(window.PT){
+    try{
+      PT.init(S.renderer);
+      PT.air({sun:[-6,7,4],ambUp:[.72,.74,.92],ambDown:[.56,.58,.78],rim:'#ffe8cc'});
+      PT.uniforms.uRimK.value=.35;
+      const no=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);no.needsUpdate=true;
+      PT.uniforms.uShadowA.value=PT.uniforms.uShadowB.value=no;
+      S.onFrame(t=>{PT.uniforms.uTime.value=t;PT.uniforms.uPx.value=S.renderer.getPixelRatio()});
+      toonOk=true;
+    }catch(_){}
+  }
+  const mat=(hex,flat)=>toonOk?PT.toon(hex,{flat:!!flat,rim:.9,stroke:1.1}):new THREE.MeshLambertMaterial({color:hex});
+  const g=new THREE.Group();g.position.set(-4.8,.85,0);
+  const fur=mat('#EA8A34'),eye=mat('#16181E',true);
+  const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,rz=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.z=rz;g.add(o)};
+  add(new THREE.SphereGeometry(.38,18,12),fur,0,.4,0,.95,1.05,.85);
+  add(new THREE.SphereGeometry(.32,18,12),fur,0,.92,.06);
+  add(new THREE.ConeGeometry(.12,.26,10),fur,-.2,1.24,.04,1,1,1,.25);
+  add(new THREE.ConeGeometry(.12,.26,10),fur,.2,1.24,.04,1,1,1,-.25);
+  add(new THREE.SphereGeometry(.045,8,8),eye,-.11,.96,.34);
+  add(new THREE.SphereGeometry(.045,8,8),eye,.11,.96,.34);
+  S.add('vis',g);
+}
+
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:800});
+  MV.view(S,'raised',{fov:30});
+  buildToonCat(S);
+
+  // 左塔：视觉编码器
+  MV.island(S,{group:'vis',x:-4.8,y:-.9,z:0,w:2.4,d:2.2});
+  E.visBox=new THREE.Mesh(new THREE.BoxGeometry(1.4,1.3,1.1),new THREE.MeshLambertMaterial({color:0x38BDF8}));
+  E.visBox.position.set(-4.8,-.1,0);PTV.wireTag(S,E.visBox,'mix','#5FE3FF',1.3);S.add('vis',E.visBox);
+  S.label('<b>视觉塔 Vision</b><br><span>ViT / ResNet</span>',[-4.8,2.55,0],{group:'vis',cls:'ac'});
+
+  // 中央：6×6 余弦相似度矩阵墙
+  MV.island(S,{group:'mat',x:0,y:-.9,z:0,w:4.4,d:2.2});
+  E.wall=NV.wall(S,{id:'mat',x:0,y:.85,rows:6,cols:6,cell:.44,scale:1.05,depth:[.12,.58],label:'CLIP 6×6 余弦相似度矩阵',sub:'对角线 avg = 0.9989'});
+  E.wall.set(COS_MAT);
+
+  // 右塔：文本编码器
+  MV.island(S,{group:'txt',x:4.8,y:-.9,z:0,w:2.4,d:2.2});
+  E.txtBox=new THREE.Mesh(new THREE.BoxGeometry(1.4,1.3,1.1),new THREE.MeshLambertMaterial({color:0xA78BFA}));
+  E.txtBox.position.set(4.8,-.1,0);PTV.wireTag(S,E.txtBox,'mix','#00F2A9',1.3);S.add('txt',E.txtBox);
+  E.txtLb=S.label('',[4.8,1.35,0],{group:'txt',cls:'ok'});
+
+  PTV.tube(S,'mat',[V3(-3.8,.5,0),V3(-1.9,.85,0)],0x38BDF8,.8,.032);
+  PTV.tube(S,'mat',[V3(3.8,.5,0),V3(1.9,.85,0)],0xA78BFA,.8,.032);
+
+  B.mat=PTV.b3(-2.5,2.5,-1.2,2.8,-1.3,1.3);
+  B.all=PTV.b3(-6.2,6.2,-1.2,2.9,-1.3,1.3);
+  S.box('all',{x:0,y:.7,w:12.8,h:4.6});
+  MV.stars(S);PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  for(let k=0;k<3;k++){
+    S.spark(V3(-4.0,.4,0),V3(-1.4,.85,0),{delay:k*.16,color:S.C.fwd,dur:.55});
+    S.spark(V3(4.0,.4,0),V3(1.4,.85,0),{delay:k*.16,color:S.C.gP,dur:.55});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  // 把当前选中行的匹配格略微突出显示
+  const m=COS_MAT.map((row,r)=>row.map((v,c)=>r===curImg&&c===curImg?1.0:v*(r===curImg?1:.55)));
+  E.wall.set(m);
+  E.txtLb.el.innerHTML=`<b>文本塔 Text</b><br><span>${ITEMS[curImg].txt}</span>`;
+}
+
+function ui(){
+  const it=ITEMS[curImg],pr=PROB_MAT[curImg][curImg],sl=scaleLoss(nIdx,dIdx,cIdx);
+  $('#rHit').textContent=`${it.img} → ${it.txt.slice(0,8)}`;
+  $('#rProb').textContent=`${(pr*100).toFixed(2)}%`;
+  $('#rLoss').textContent=`${sl.toFixed(4)} (${N_VALS[nIdx]}B)`;
+  $('#sN').value=nIdx;$('#oN').textContent=`${N_VALS[nIdx]}B`;
+  $('#sD').value=dIdx;$('#oD').textContent=`${D_VALS[dIdx]}B tok`;
+  $('#sC').value=cIdx;$('#oC').textContent=`${C_VALS[cIdx]} PF-d`;
+  $$('[data-im]').forEach(b=>b.classList.toggle('on',+b.dataset.im===curImg));
+  $('#status').innerHTML=`<b>零样本命中：</b>图「${it.img}」× 词「${it.txt}」余弦=<b>${COS_MAT[curImg][curImg]}</b>，零样本 Softmax=<b>${(pr*100).toFixed(2)}%</b>！`;
+}
+
+function inset(k,svg,txt){
+  if(k==='scale'){
+    const pts=[[0,scaleLoss(0,0,0)],[1,scaleLoss(1,1,1)],[2,scaleLoss(2,2,2)]];
+    const cur=scaleLoss(nIdx,dIdx,cIdx);
+    txt.innerHTML=`Scaling Laws 幂律下降（当前 <b style="color:#00F2A9">${cur}</b>）`;
+    PTV.chart(svg,{x:[0,2],y:[0,12.5],l:32,xt:[[0,'0.1B'],[1,'7B'],[2,'175B']],yt:[0,6,12],grid:1,
+      lines:[{p:pts,c:'#38BDF8',w:2}],dots:[{x:(nIdx+dIdx+cIdx)/3,y:cur,c:'#00F2A9',r:4.5}]});
+    return;
+  }
+  const row=PROB_MAT[curImg];
+  txt.innerHTML=`图「${ITEMS[curImg].img}」对 6 个提示词的零样本概率`;
+  PTV.chart(svg,{x:[0,6],y:[0,1.08],l:28,xt:ITEMS.map((x,i)=>[i+.5,x.img.slice(0,2)]),yt:[0,.5,1],grid:1,
+    bars:row.map((p,i)=>({x0:i+.18,x1:i+.82,y:Math.max(.02,p),c:i===curImg?'#00F2A9':'#38BDF8'}))});
+}
+
+const OWN={
+  imgSel:()=>`<div class="seg"><span>换图测试</span>${ITEMS.map((x,i)=>`<button type="button" data-im="${i}" class="${curImg===i?'on':''}">${x.img}</button>`).join('')}</div>`,
+  scCtrl:()=>`<div class="btns"><button type="button" data-sc="0">0.1B 小模型</button><button type="button" data-sc="1">7B 中模型</button><button type="button" data-sc="2" class="pri">175B 大模型</button></div>`
+};
+
+const LB3=PTV.lesson({
+  n:'b3',steps:STEPS,exps:EXPS,
+  groups:['vis','mat','txt'],base:['vis','mat','txt'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[2,3],hi:['model(x)','criterion'],note:{2:'视觉塔 + 文本塔共享归一化向量空间',3:'对称对比交叉熵拉近对角线图文对'}}),
+  enter(s,{exp}){
+    if(exp==='zeroShot'){curImg=2;$('#txtPrompt').value=ITEMS[2].txt}
+    else if(exp==='customTxt'){curImg=5;$('#txtPrompt').value=ITEMS[5].txt}
+    else if(exp==='scaleMax'){nIdx=2;dIdx=2;cIdx=2}
+  },
+  after(){pulse()}
+});
+
+['sN','sD','sC'].forEach((id,k)=>$(`#${id}`).addEventListener('input',e=>{if(k===0)nIdx=+e.target.value;else if(k===1)dIdx=+e.target.value;else cIdx=+e.target.value;LB3.refresh(true)}));
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.im!==undefined){curImg=+t.dataset.im;$('#txtPrompt').value=ITEMS[curImg].txt;LB3.refresh(true);pulse()}
+  else if(t.dataset.sc!==undefined){nIdx=dIdx=cIdx=+t.dataset.sc;LB3.refresh(true)}
+  else if(t.id==='bMatch'){curImg=matchPrompt($('#txtPrompt').value);LB3.refresh(true);pulse()}
+});
+LB3.start();
+}
+</script>
+</body>
+</html>
