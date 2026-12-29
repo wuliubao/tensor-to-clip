@@ -77,9 +77,9 @@ python -m http.server 8000
 本项目采用人机协同共建模式：
 
 - **主作者**：[wuliubao](https://github.com/wuliubao)（选题规划、画风体系与教学范式设计、专栏对齐与验收把关）
-- **AI 共同作者**：Antigravity（Gemini）（课程重排、组件与交互页面实现、参考脚本与对数校验）
+- **AI 共同作者**：[Antigravity](https://github.com/apps/antigravity-for-github)（`antigravity-for-github[bot]`，Gemini）（课程重排、组件与交互页面实现、参考脚本与对数校验）
 
-提交记录遵循 GitHub 标准的 `Co-authored-by: Antigravity <noreply@google.com>` 共同作者标识规范。
+提交记录遵循 GitHub 标准的 `Co-authored-by: antigravity-for-github[bot] <334007313+antigravity-for-github[bot]@users.noreply.github.com>` 共同作者标识规范。
 
 ## 参考实现与对数验证
 
