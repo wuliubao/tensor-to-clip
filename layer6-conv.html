@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第6层 卷积算子家族（标准、深度可分离、空洞与转置卷积）</title>
+<meta name="description" content="同一个 Conv2d 改两个参数，怎么省近 9 倍算力、不缩图扩大感受野、还能把小图重新放大？用 3D 特征图精确复现第 09、10、19 讲全部卷积算例。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第6层：卷积算子家族（标准、深度可分离、空洞与转置）</h1>
+<p>在「从一枚硬币到概率图」支线2 里我们见过卷积像小图章；这一页从 PyTorch 工程参数出发，把原专栏分散在第 09、10、19 讲的四种卷积一次打通：<strong>4D 形状契约、<code>groups</code> 省 9 倍算力、<code>dilation</code> 撑大感受野、<code>ConvTranspose2d</code> 上采样放大</strong>。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="算力与感受野对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>输入特征图 · <i style="background:#5FE3FF"></i>线框：感受野 / 空洞采样格 · <i style="background:var(--acc)"></i>卷积核选中或输出亮点 · <i style="background:var(--neg)"></i>高算力 / 报错参数</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>算子模式</span><output id="rMode">标准 Conv2d</output></div>
+      <div><span>输入 → 输出形状</span><output id="rShape">[1,1,4,4] → [1,1,4,4]</output></div>
+      <div class="big"><span>乘加次数 / 感受野</span><output id="rStat">same · RF 2×2</output></div>
+      <div><span>参数量 / 权重形状</span><output id="rW">(1, 1, 2, 2)</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="padding 与 stride">
+        <span>标准卷积</span>
+        <button type="button" data-pad="same" class="on">padding='same'</button>
+        <button type="button" data-pad="valid">padding='valid'</button>
+        <button type="button" id="bSt2">设 stride=2（测 same 坑）</button>
+        <button type="button" id="b2d">喂 2D [4,4]（测 4D 坑）</button>
+      </div>
+      <div class="seg" role="group" aria-label="DW+PW 规模与空洞">
+        <span>DW+PW 与空洞</span>
+        <button type="button" data-sz="5" class="on">[1,3,5,5]→4</button>
+        <button type="button" data-sz="128">[1,3,128,128]→10</button>
+        <button type="button" data-sz="64">[1,64,32,32]→128</button>
+        <button type="button" data-dl="1" class="on">d=1 (3×3)</button>
+        <button type="button" data-dl="2">d=2 (5×5)</button>
+        <button type="button" data-dl="3">d=3 (7×7)</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>精确复现第 09 讲 4×4 输出、第 10 讲 DW+PW 思考题与第 19 讲转置卷积 3×3 输出，与 ref/layer6.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="PyTorch 卷积算子家族代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>padding='same' 能不能配 stride=2？（第 09 讲思考题）</b>在标准卷积里保持 padding='same'，把 stride 改成 2，立刻触发 PyTorch 报错！再试直接喂 2D [4,4] 复现 4D 输入报错。</span><button type="button" data-try="sameErr">设好这个场景</button></li>
+    <li><span><b>DW+PW 省算力实战算账（第 10 讲思考题）</b>把 [1, 3, 128, 128] 过 10 个 3×3 卷积核：标准卷积要 428.7 万次乘加，深度可分离只需 90.5 万次（21.1%）；到深层 64→128 通道时直降到 11.9%（省 8.4 倍）！</span><button type="button" data-try="dwSave">设好这个场景</button></li>
+    <li><span><b>转置卷积能“还原原图”吗？（第 19 讲常见误区）</b>把 3×3 原图 [[1,2,3],[4,5,6],[7,8,9]] 先过 Conv2d 压成 2×2，再过同一个核的 ConvTranspose2d 变回 3×3：形状回来了，数值却变成 [[10,13,0],[29,45,13],[19,41,22]]！</span><button type="button" data-try="noInv">设好这个场景</button></li>
+  </ol>
+  <p class="note">本页每一格卷积输出与乘加次数均与 ref/layer6.py 及 PyTorch 官方 Conv2d / ConvTranspose2d 完全一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>深度可分离卷积 DW+PW</b><span>第9层 MobileNet / EfficientNet 轻量核心，把手机端推理算力砍掉近九成。</span></div>
+    <div><b>空洞卷积 dilation</b><span>语义分割（DeepLab）在不缩小特征图分辨率的前提下，成倍扩大感受野。</span></div>
+    <div><b>转置卷积 ConvTranspose2d</b><span>第10层 UNet 右半边 4 级上采样台阶，每一级都用它把特征图长宽翻倍。</span></div>
+    <div><b>1×1 Pointwise 卷积</b><span>第9层 GoogLeNet（Inception）与 ResNet 瓶颈层里专职升维/降维（面试高频题）。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>Conv2d.weight 的四维顺序是 (out_c, in_c, kH, kW)</b>注意输出通道在前、输入通道在后（原专栏第 09 讲里因为进出都是 1 通道，注释顺手写反了没暴露）；而 ConvTranspose2d 才反过来是 (in_c, out_c, kH, kW)。</div>
+    <div><b>groups 必须同时整除输入和输出通道数</b>深度卷积（DW）要求 groups == in_channels == out_channels；如果输 3 通道却想直接输出 4 通道，必须再接一层 1×1 的 Pointwise 卷积。</div>
+    <div><b>padding='same' 只允许 stride=1</b>PyTorch 明确禁止 padding='same' 搭配 stride &gt; 1；降采样卷积请直接传整数 padding（如 3×3 核配 padding=1, stride=2）。</div>
+    <div><b>转置卷积不是“反卷积（数学逆）”</b>它只能把空间尺寸放大回原来的高宽，丢掉的高频细节找不回来——所以第 10 层 UNet 必须加跳跃连接补细节。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 精确计算（与 ref/layer6.py 逐位一致） ---------- */
+const INP4=[[4,1,7,5],[4,4,2,5],[7,7,2,4],[1,0,2,4]];
+const KER2=[[1,0],[2,1]];
+const OUT_SAME=[[16,11,16,15],[25,20,10,13],[9,9,10,12],[1,0,2,4]];
+const OUT_VALID=[[16,11,16],[25,20,10],[9,9,10]];
+
+const DW_CASES={
+  '5':{inC:3,outC:4,h:5,w:5,std:972,dw:243,pw:108,tot:351,pct:36.11},
+  '128':{inC:3,outC:10,h:128,w:128,std:4286520,dw:428652,pw:476280,tot:904932,pct:21.11},
+  '64':{inC:64,outC:128,h:32,w:32,std:66355200,dw:518400,pw:7372800,tot:7891200,pct:11.89}
+};
+
+const T_IN=[[1,2],[3,4]],T_KER=[[1,0],[1,1]];
+const T_OUT=[[1,2,0],[4,7,2],[3,7,4]];
+const ORIG3=[[1,2,3],[4,5,6],[7,8,9]],DOWN2=[[10,13],[19,22]],UP3=[[10,13,0],[29,45,13],[19,41,22]];
+
+/* ---------- 状态 ---------- */
+let padMode='same',stride2=false,bad2d=false,dwSz='128',dil=2,invCheck=false;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['stdBox'],code:['s0','s1'],
+ cam:()=>PTV.fit(S,[B.std],PTV.dir(.05,.24,1)),
+ d:'这一层把 PyTorch 卷积算子家族四个核心成员排成一排：标准 Conv2d（4D 契约与 padding）、深度可分离卷积（groups 省算力）、空洞卷积（dilation 扩感受野）和转置卷积（ConvTranspose2d 放大特征图）。',
+ f:()=>['\\text{Conv2d}(C_{\\text{in}}, C_{\\text{out}}, k, s, p, \\text{dilation}, \\text{groups})',{say:'四个场景共围绕上面这行签名里的 7 个参数展开'}],
+ fw:'第 9 层 EfficientNet 与第 10 层 UNet 的全部主干，都是这四种卷积的组合。'},
+
+{t:'标准 Conv2d：4D 输入契约与 padding="same"',on:['stdBox'],code:['s0','s1','s2'],own:'std',
+ cam:()=>PTV.fit(S,[B.std],PTV.dir(.05,.24,1)),
+ d:'复现第 09 讲原例：4×4 输入 [[4,1,7,5],…] 与 2×2 核 [[1,0],[2,1]]。直接把 2D [4,4] 喂给 Conv2d 会立刻报 4D 错误，必须用两次 unsqueeze(0) 补成 [1,1,4,4]。设置 padding="same"（右/下各补 1 圈 0），输出仍是 4×4，首行精确算出 [16, 11, 16, 15]！',
+ f:()=>padMode==='same'
+   ?['\\text{padding}=\x27\\text{same}\x27:\\ [1,1,4,4]\\to[1,1,4,4]',{eq:'[[16, 11, 16, 15], [25, 20, 10, 13],\n [ 9,  9, 10, 12], [ 1,  0,  2,  4]]'}]
+   :['\\text{padding}=\x27\\text{valid}\x27:\\ [1,1,4,4]\\to[1,1,3,3]',{eq:'[[16, 11, 16],\n [25, 20, 10],\n [ 9,  9, 10]]'}],
+ fw:'记住第 09 讲思考题结论：padding="same" 时 stride 只能等于 1。'},
+
+{t:'深度可分离卷积：拆成 DW + PW 省近 9 倍算力',on:['dwBox'],code:['dw0','dw1','dw2'],own:'dw',inset:'macs',
+ cam:()=>PTV.fit(S,[B.dw],PTV.dir(.05,.24,1)),
+ d:'标准卷积同时“看空间”又“混通道”，乘加次数是 k²·m·n·h\'·w\'。MobileNet 把它拆成两步：先设 groups=in_c 让每个通道各自做 3×3 空间卷积（DW），再用 1×1 卷积把通道混起来（PW）。算力比缩为 1/n + 1/k²——深层 64→128 通道时直省 8.4 倍！',
+ f:()=>{const c=DW_CASES[dwSz];return [`\\frac{\\text{DW}+\\text{PW}}{\\text{标准}} = \\frac{1}{${c.outC}} + \\frac{1}{3^2} = \\textcolor{#00F2A9}{${c.pct}\\%}`,{say:`标准 <b>${c.std.toLocaleString()}</b> 次 vs DW+PW <b>${c.tot.toLocaleString()}</b> 次乘加`}]},
+ fw:'第 9 层 EfficientNet 的 MBConv 积木块，底层用的正是深度可分离卷积。'},
+
+{t:'空洞卷积（dilation）：参数一个不加，感受野成倍撑大',on:['dilBox'],code:['dl0','dl1'],own:'dil',inset:'rf',
+ cam:()=>PTV.fit(S,[B.dil],PTV.dir(.04,.24,1)),
+ d:'在语义分割里，连续池化缩图会丢掉边缘细节；可不缩图，3×3 核又只能看清芝麻大一块。把 dilation 从 1 拧到 2 或 3，9 个权重格子往外拉开空隙：参数量永远只有 9 个、输出尺寸不缩小，感受野却从 3×3 一路撑大到 5×5 和 7×7！',
+ f:()=>[`\\text{有效核宽 } k_{\\text{eff}} = d\\cdot(k-1)+1 = ${dil}\\times 2 + 1 = \\textcolor{#00F2A9}{${dil*2+1}}`,{say:`当前 dilation = <b>${dil}</b> · 参数量锁定 <b>9</b> 个 · 覆盖 <b>${dil*2+1} × ${dil*2+1}</b> 像素`}],
+ fw:'语义分割名作 DeepLab 就是靠在网络后段替换空洞卷积，既看全局又保边缘。'},
+
+{t:'转置卷积（ConvTranspose2d）：把小特征图重新放大',on:['ctBox'],code:['ct0','ct1'],own:'ct',
+ cam:()=>PTV.fit(S,[B.ct],PTV.dir(.05,.24,1)),
+ d:'复现第 19 讲原例：把 2×2 输入 [[1,2],[3,4]] 与 2×2 核 [[1,0],[1,1]] 送进 ConvTranspose2d(1,1,2,stride=1,padding=0)，输入每格把整个核按权重盖到输出对应 2×2 位置再累加，精准长成 3×3 的 [[1,2,0],[4,7,2],[3,7,4]]！',
+ f:()=>invCheck
+   ?[{say:'<b>不可逆验证：</b>原图 3×3 卷成 2×2 再转置回 3×3，数值完全变样！'},{eq:'原图首行 [1, 2, 3] → 转置后 [10, 13, 0]'}]
+   :['h_{\\text{out}} = (h_{\\text{in}}-1)\\cdot s - 2p + k = (2-1)\\cdot 1 + 2 = 3',{eq:'[[1, 2, 0],\n [4, 7, 2],\n [3, 7, 4]]'}],
+ fw:'第 10 层 UNet 右半边 4 级上采样，每级都靠 ConvTranspose2d(..., kernel_size=2, stride=2) 翻倍放大。'}
+];
+
+const EXPS={
+sameErr:{t:'same 配 stride=2 与 2D 输入报错',no:1,step:1,on:['stdBox'],code:['s0','s1','s2'],own:'std',
+ cam:()=>PTV.fit(S,[B.std],PTV.dir(.05,.24,1)),
+ d:'已开启 padding="same" + stride=2，立即触发 PyTorch 报错！你也可以点「喂 2D [4,4]」复现第 09 讲里忘记 unsqueeze(0) 报 Expected 4-dimensional input 的现场。',
+ f:()=>[{say:'<b style="color:#FDA4AF">记住两条铁规：</b>① Conv2d 只认 4D (N,C,H,W)；② padding="same" 必须 stride=1'}],
+ fw:'遇到尺寸或维度报错，第一时间打印 x.shape 核对四维是不是 (N, C, H, W)。'},
+
+dwSave:{t:'第 10 讲思考题：DW+PW 算力大账',no:2,step:2,on:['dwBox'],code:['dw0','dw1','dw2'],own:'dw',inset:'macs',
+ cam:()=>PTV.fit(S,[B.dw],PTV.dir(.05,.24,1)),
+ d:'复现第 10 讲思考题：[1, 3, 128, 128] 经 10 个 3×3 卷积核，标准卷积需要 4,286,520 次乘加，拆成 DW(groups=3) + PW(3→10, 1×1) 仅需 904,932 次（21.1%）。点「[1,64,32,32]→128」看深层通道更多时，直接省到 11.9%！',
+ f:()=>{const c=DW_CASES[dwSz];return [`\\text{节省比例} = 1 - ${c.pct}\\% = \\textcolor{#00F2A9}{${(100-c.pct).toFixed(1)}\\%}`]},
+ fw:'输出通道 n 越大，1/n 越趋近 0，DW+PW 越接近理论极限 1/k² = 1/9！'},
+
+noInv:{t:'转置卷积能还原原图吗？',no:3,step:4,on:['ctBox'],code:['ct0','ct1'],own:'ct',
+ cam:()=>PTV.fit(S,[B.ct],PTV.dir(.05,.24,1)),
+ d:'把 3×3 原图 [[1,2,3],[4,5,6],[7,8,9]] 先做 Conv2d 压成 2×2 [[10,13],[19,22]]，再用同一个核做 ConvTranspose2d 放回 3×3，得到 [[10,13,0],[29,45,13],[19,41,22]]——形状回来了，但丢掉的信息永远回不来！',
+ f:()=>[{say:'转置卷积只是<b>形状上的逆过程</b>，不是数学上的逆运算'}],
+ fw:'正因如此，第 10 层 UNet 必须在解码器架起高空跳跃连接桥，把浅层清晰轮廓送过来。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('s0','import torch, torch.nn as nn');
+  if(L6.is(2)||L6.is('dwSave')){
+    const c=DW_CASES[dwSz];
+    add('dw0',`x = torch.rand(1, ${c.inC}, ${c.h}, ${c.w})`);
+    add('dw1',`dw = nn.Conv2d(${c.inC}, ${c.inC}, 3, stride=1, groups=${c.inC})  # 逐通道空间卷积`);
+    add('dw2',`pw = nn.Conv2d(${c.inC}, ${c.outC}, 1, stride=1)             # 1×1 混合通道`);
+    add('dw2','out = pw(dw(x))',`# MACs: ${c.tot.toLocaleString()} vs 标准 ${c.std.toLocaleString()} (${c.pct}%)`,1);
+    return L;
+  }
+  if(L6.is(3)){
+    add('dl0',`conv = nn.Conv2d(1, 1, kernel_size=3, dilation=${dil}, padding=${dil})`);
+    add('dl1',`# 参数量仍为 3×3=9，但感受野扩大到 ${dil*2+1}×${dil*2+1}！`,'',1);
+    return L;
+  }
+  if(L6.is(4)||L6.is('noInv')){
+    add('ct0',invCheck?'x = torch.tensor([[[[1.,2.,3.],[4.,5.,6.],[7.,8.,9.]]]])':'x = torch.tensor([[[[1., 2.], [3., 4.]]]])');
+    add('ct0','k = torch.tensor([[[[1., 0.], [1., 1.]]]])');
+    add('ct1','up = nn.ConvTranspose2d(1, 1, kernel_size=2, stride=1, padding=0, bias=False)');
+    add('ct1','up.weight = nn.Parameter(k)',invCheck?'# Conv→ConvT 首行 → [10, 13, 0]（非原值！）':'# 2×2 → 3×3 首行 [1, 2, 0], 中行 [4, 7, 2]',1);
+    return L;
+  }
+  add('s1','x = torch.tensor([[4.,1.,7.,5.],[4.,4.,2.,5.],[7.,7.,2.,4.],[1.,0.,2.,4.]])');
+  add('s1',bad2d?'# 漏了 unsqueeze → 2D [4,4] 直接喂 Conv2d 报错！':'x = x.unsqueeze(0).unsqueeze(0)  # 补成 4D [1, 1, 4, 4]');
+  add('s2',`conv = nn.Conv2d(1, 1, 2, stride=${stride2?2:1}, padding="${padMode}", bias=False)`,stride2&&padMode==='same'?'# ValueError: same 不允许 stride!=1!':`# 输出首行 → [${(padMode==='same'?OUT_SAME[0]:OUT_VALID[0]).join(', ')}]`,1);
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 标准 Conv2d：4×4 输入 + 2×2 核 + 4×4 输出
+  E.stdIn=NV.wall(S,{id:'stdBox',x:-3.1,y:1.2,rows:4,cols:4,cell:.58,scale:8,label:'输入 [1, 1, 4, 4]',sub:'第 09 讲原例'});E.stdIn.set(INP4);
+  E.stdK=NV.wall(S,{id:'stdBox',x:-.1,y:1.2,rows:2,cols:2,cell:.58,mat:'vox',scale:2.5,label:'核 2×2',sub:'[[1,0],[2,1]]'});E.stdK.set(KER2);
+  E.stdOut=NV.wall(S,{id:'stdBox',x:3.0,y:1.2,rows:4,cols:4,cell:.58,scale:26,label:'输出 (same 4×4)',sub:'[[16,11,16,15],...]'});E.stdOut.set(OUT_SAME);
+  E.stdCage=PTV.viewCage(S,{group:'stdBox',x:-3.68,y:1.78,z:.22,w:1.2,h:1.2,d:.85,mode:'frag',wireColor:'#00F2A9'});
+  PTV.tube(S,'stdBox',[V3(-1.7,1.2,.2),V3(-.8,1.2,.2)],0x38BDF8,.75,.028);
+  PTV.tube(S,'stdBox',[V3(.65,1.2,.2),V3(1.65,1.2,.2)],0x00F2A9,.8,.028);
+
+  // 2) DW+PW 深度可分离：3 独立通道 → DW → 1×1 PW → 输出 + 算力柱
+  [0,1,2].forEach(c=>{
+    const w=NV.wall(S,{id:'dwBox',x:-3.3,y:1.2,rows:3,cols:3,cell:.42,scale:2,label:c===0?'3 独立通道 (groups=3)':undefined});
+    w.set([[1,1.4,1],[1.4,1.8,1.4],[1,1.4,1]]);w.mesh.position.z=(1-c)*.95;
+  });
+  E.pwW=NV.wall(S,{id:'dwBox',x:-.3,y:1.2,rows:1,cols:3,cell:.54,mat:'vox',scale:2,label:'1×1 PW 混通道',sub:'kernel_size=1'});E.pwW.set([[1.4,1.2,1.6]]);
+  E.dwStdP=MV.pillar(S,{group:'dwBox',at:[2.2,-.6,0],size:.62,scale:100,maxH:2.8,kind:'sign',value:-100});
+  E.dwSepP=MV.pillar(S,{group:'dwBox',at:[3.4,-.6,0],size:.62,scale:100,maxH:2.8,kind:'sign',value:21.1});
+  S.label('标准 100%',[2.2,-1.0,.5],{group:'dwBox',cls:'sm'});
+  E.dwRatioLb=S.label('DW+PW 21.1%',[3.4,-1.0,.5],{group:'dwBox',cls:'ok'});
+  PTV.tube(S,'dwBox',[V3(-2.1,1.2,.2),V3(-1.2,1.2,.2)],0x38BDF8,.75,.028);
+  PTV.tube(S,'dwBox',[V3(.65,1.2,.2),V3(1.65,1.2,.2)],0x00F2A9,.8,.028);
+
+  // 3) 空洞卷积：7×7 输入面板，高亮 9 个采样格
+  E.dilW=NV.wall(S,{id:'dilBox',x:0,y:1.2,rows:7,cols:7,cell:.52,scale:2,label:'7×7 输入上的空洞采样（参数恒为 9）',sub:''});
+  E.dilCage=PTV.viewCage(S,{group:'dilBox',x:0,y:1.2,z:.25,w:2.65,h:2.65,d:.8,mode:'frag',wireColor:'#00F2A9',label:'感受野 5×5'});
+
+  // 4) 转置卷积：2×2 → 3×3
+  E.ctIn=NV.wall(S,{id:'ctBox',x:-2.9,y:1.2,rows:3,cols:3,cell:.58,scale:9,label:'输入 2×2',sub:'[[1,2],[3,4]]'});
+  E.ctK=NV.wall(S,{id:'ctBox',x:-.1,y:1.2,rows:2,cols:2,cell:.58,mat:'vox',scale:1.5,label:'核 2×2',sub:'[[1,0],[1,1]]'});E.ctK.set(T_KER);
+  E.ctOut=NV.wall(S,{id:'ctBox',x:2.9,y:1.2,rows:3,cols:3,cell:.62,scale:25,label:'输出 3×3',sub:'[[1,2,0],[4,7,2],[3,7,4]]'});
+  PTV.tube(S,'ctBox',[V3(-1.7,1.2,.2),V3(-.8,1.2,.2)],0x38BDF8,.75,.028);
+  PTV.tube(S,'ctBox',[V3(.65,1.2,.2),V3(1.75,1.2,.2)],0x00F2A9,.8,.028);
+
+  B.std=PTV.b3(-4.6,4.6,-.4,2.9,-.5,.8);
+  B.dw=PTV.b3(-4.5,4.4,-1.2,2.9,-1.3,1.3);
+  B.dil=PTV.b3(-2.6,2.6,-.8,3.4,-.5,.8);
+  B.ct=PTV.b3(-4.2,4.2,-.4,2.9,-.5,.8);
+  S.box('all',{x:0,y:1.0,w:10,h:5.2});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  // 标准卷积输出更新
+  if(padMode==='same'){
+    E.stdOut.set(OUT_SAME);
+    if(E.stdOut.title)E.stdOut.title.el.innerHTML='<b>输出 same (4×4)</b><span> 首行 [16, 11, 16, 15]</span>';
+  }else{
+    const pad=[0,1,2,3].map(r=>[0,1,2,3].map(c=>(r<3&&c<3)?OUT_VALID[r][c]:0));
+    E.stdOut.set(pad);
+    if(E.stdOut.title)E.stdOut.title.el.innerHTML='<b>输出 valid (3×3)</b><span> 首行 [16, 11, 16]</span>';
+  }
+
+  // DW+PW 柱更新
+  const c=DW_CASES[dwSz];
+  E.dwSepP.set(c.pct);
+  E.dwRatioLb.el.textContent=`DW+PW ${c.pct}%`;
+
+  // 空洞卷积 7×7 亮点
+  const g7=[...Array(7)].map(()=>Array(7).fill(0.15));
+  for(const dr of [-1,0,1])for(const dc of [-1,0,1])g7[3+dr*dil][3+dc*dil]=2.0;
+  E.dilW.set(g7);
+  const eff=dil*2+1,sz=eff*.52+.08;
+  E.dilCage.setBox(0,1.2,.25,sz,sz,.8);
+  if(E.dilCage.lb)E.dilCage.lb.el.textContent=`dilation=${dil} · 感受野 ${eff}×${eff}（仅 9 参数）`;
+
+  // 转置卷积
+  if(invCheck){
+    E.ctIn.set(ORIG3);E.ctOut.set(UP3);
+    if(E.ctIn.title)E.ctIn.title.el.innerHTML='<b>3×3 原图</b><span> [[1,2,3],…]</span>';
+    if(E.ctOut.title)E.ctOut.title.el.innerHTML='<b style="color:#FDA4AF">卷后再转置 3×3</b><span> [[10,13,0],…] ≠ 原图！</span>';
+  }else{
+    const pad2=[[1,2,0],[3,4,0],[0,0,0]];
+    E.ctIn.set(pad2);E.ctOut.set(T_OUT);
+    if(E.ctIn.title)E.ctIn.title.el.innerHTML='<b>输入 2×2</b><span> [[1,2],[3,4]]</span>';
+    if(E.ctOut.title)E.ctOut.title.el.innerHTML='<b>ConvTranspose2d → 3×3</b><span> [[1,2,0],[4,7,2],[3,7,4]]</span>';
+  }
+}
+
+function ui(){
+  const c=DW_CASES[dwSz];
+  if(L6.is(2)||L6.is('dwSave')){
+    $('#rMode').textContent='深度可分离 DW+PW';
+    $('#rShape').textContent=`[1,${c.inC},${c.h},${c.w}] → [1,${c.outC},${c.h-2},${c.w-2}]`;
+    $('#rStat').textContent=`${c.pct}% 算力（省 ${(100-c.pct).toFixed(1)}%）`;
+    $('#rW').textContent=`groups=${c.inC} + 1×1`;
+  }else if(L6.is(3)){
+    $('#rMode').textContent='空洞卷积 dilation';
+    $('#rShape').textContent='[1,1,7,7] → [1,1,7,7]';
+    $('#rStat').textContent=`感受野 ${dil*2+1}×${dil*2+1}`;
+    $('#rW').textContent='恒定 9 参数';
+  }else if(L6.is(4)||L6.is('noInv')){
+    $('#rMode').textContent='ConvTranspose2d';
+    $('#rShape').textContent=invCheck?'3×3→2×2→3×3':'[1,1,2,2] → [1,1,3,3]';
+    $('#rStat').textContent=invCheck?'形状恢复、原值不同':'上采样放大';
+    $('#rW').textContent='(in_c, out_c, 2, 2)';
+  }else{
+    $('#rMode').textContent='标准 Conv2d';
+    $('#rShape').textContent=bad2d?'[4,4] → 报错！':padMode==='same'?'[1,1,4,4] → [1,1,4,4]':'[1,1,4,4] → [1,1,3,3]';
+    $('#rStat').textContent=`${padMode} · stride=${stride2?2:1}`;
+    $('#rW').textContent='(out_c=1, in_c=1, 2, 2)';
+  }
+  $$('[data-pad]').forEach(q=>q.classList.toggle('on',q.dataset.pad===padMode));
+  $$('[data-sz]').forEach(q=>q.classList.toggle('on',q.dataset.sz===dwSz));
+  $$('[data-dl]').forEach(q=>q.classList.toggle('on',+q.dataset.dl===dil));
+  $('#bSt2').classList.toggle('on',stride2);$('#b2d').classList.toggle('on',bad2d);
+  let err='';
+  if(bad2d)err='RuntimeError: Expected 4-dimensional input for 4-dimensional weight[1, 1, 2, 2], but got 2-dimensional input of size [4, 4] instead';
+  else if(stride2&&padMode==='same')err="ValueError: padding='same' is not supported for strided convolutions (stride 必须等于 1)";
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML='<b>提示：</b>切换四种卷积参数，上方 3D 特征图、感受野线框与算力比实时更新。';
+}
+
+function inset(k,svg,txt){
+  if(k==='macs'){
+    const c=DW_CASES[dwSz];
+    txt.innerHTML=`乘加比：标准 <b>100%</b> vs DW+PW <b style="color:#00F2A9">${c.pct}%</b>`;
+    PTV.chart(svg,{x:[0,2],y:[0,110],l:34,xt:[[.5,'标准 Conv2d'],[1.5,'DW + PW']],yt:[0,50,100],grid:1,
+      bars:[{x0:.2,x1:.8,y:100,c:'#F97316'},{x0:1.2,x1:1.8,y:c.pct,c:'#00F2A9'}]});
+  }else{
+    txt.innerHTML='固定 9 个参数：感受野边长随 <b style="color:#00F2A9">dilation</b> 线性放大';
+    PTV.chart(svg,{x:[0,3],y:[0,8],l:28,xt:[[.5,'d=1'],[1.5,'d=2'],[2.5,'d=3']],yt:[0,3,5,7],grid:1,
+      bars:[{x0:.2,x1:.8,y:3,c:'#38BDF8'},{x0:1.2,x1:1.8,y:5,c:'#00F2A9'},{x0:2.2,x1:2.8,y:7,c:'#A78BFA'}]});
+  }
+}
+
+const OWN={
+  std:()=>`<div class="btns"><button type="button" class="pri" data-do="st2">${stride2?'恢复 stride=1':'测试 same + stride=2 报错'}</button><button type="button" data-do="b2d">${bad2d?'补成 4D':'测试 2D 输入报错'}</button></div>`,
+  dw:()=>`<div class="seg"><span>规模</span>${[['5','3→4 (5×5)'],['128','3→10 (128²)'],['64','64→128']].map(([k,s])=>`<button type="button" data-sz="${k}" class="${dwSz===k?'on':''}">${s}</button>`).join('')}</div>`,
+  dil:()=>`<div class="seg"><span>空洞率</span>${[1,2,3].map(d=>`<button type="button" data-dl="${d}" class="${dil===d?'on':''}">d=${d} (${d*2+1}×${d*2+1})</button>`).join('')}</div>`,
+  ct:()=>`<div class="btns"><button type="button" class="pri" data-do="inv">${invCheck?'看回 2×2→3×3 原例':'验证：先卷再转置能还原吗？'}</button></div>`
+};
+
+const L6=PTV.lesson({
+  n:6,steps:STEPS,exps:EXPS,
+  groups:['stdBox','dwBox','dilBox','ctBox'],base:['stdBox','dwBox','dilBox','ctBox'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[2],hi:['model(x)'],note:{2:'本层主角：Conv2d (groups/dilation) 与 ConvTranspose2d 算子家族'}}),
+  enter(s,{exp}){
+    stride2=false;bad2d=false;invCheck=false;
+    if(exp==='sameErr'){padMode='same';stride2=true}
+    else if(exp==='dwSave'){dwSz='128'}
+    else if(exp==='noInv'){invCheck=true}
+  }
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.pad){padMode=t.dataset.pad;L6.refresh(true)}
+  else if(t.dataset.sz){dwSz=t.dataset.sz;L6.refresh(true)}
+  else if(t.dataset.dl!==undefined){dil=+t.dataset.dl;L6.refresh(true)}
+  else if(t.id==='bSt2'||t.dataset.do==='st2'){stride2=!stride2;bad2d=false;L6.refresh(true)}
+  else if(t.id==='b2d'||t.dataset.do==='b2d'){bad2d=!bad2d;stride2=false;L6.refresh(true)}
+  else if(t.dataset.do==='inv'){invCheck=!invCheck;L6.refresh(true)}
+});
+L6.start();
+}
+</script>
+</body>
+</html>

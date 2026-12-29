@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第8层 一块卡不够用（从 .to(device) 到 DP 与 DDP）</title>
+<meta name="description" content="插上 4 张 GPU，为什么 DataParallel 先把 0 号卡撑爆，官方推荐的 DistributedDataParallel (DDP) 又是怎么用 Ring All-Reduce 把四卡显存和通信拉平的？">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第8层：一块卡不够用（从 <code>.to(device)</code> 到 DP 与 DDP）</h1>
+<p>单卡训练大模型又慢又容易 OOM。插上 4 张 GPU 后，用一行 <code>DataParallel</code> 却发现 0 号卡先炸、另外三张闲着？这一页用 4 座 GPU 机柜石岛和实时显存柱，把第 16 讲 <strong>DP 星型瓶颈 vs DDP 环状 All-Reduce</strong> 彻底演清楚。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="各卡显存占用对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>各 GPU 显存柱（安全） · <i style="background:#F43F5E"></i>红圈：8 GB 显存上限（超线即 OOM） · <i style="background:var(--neg)"></i>DP 星型主卡通信（全挤向 GPU 0） · <i style="background:var(--res)"></i>DDP Ring All-Reduce 环状同步</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>并行模式</span><output id="rMode">DDP 4 卡</output></div>
+      <div><span>总 / 每卡 batch</span><output id="rBS">128 / 32</output></div>
+      <div class="big"><span>GPU 0 显存 / 状态</span><output id="rG0">3,998 MB · 正常</output></div>
+      <div><span>相对吞吐 / 通信</span><output id="rSpd">3.68× · 1.5G/卡</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="并行模式切换">
+        <span>并行策略</span>
+        <button type="button" data-pm="single">单卡 GPU 0</button>
+        <button type="button" data-pm="dp">DataParallel (DP)</button>
+        <button type="button" data-pm="ddp" class="on">DistributedDataParallel (DDP)</button>
+      </div>
+      <label class="row"><span>总 batch</span><input type="range" id="sBS" min="16" max="128" step="16" value="128"><output id="oBS">128</output></label>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="后端与排错开关">
+        <span>后端与坑点</span>
+        <button type="button" data-bk="nccl" class="on">NCCL (GPU最快)</button>
+        <button type="button" data-bk="gloo">gloo (CPU/内置)</button>
+        <button type="button" data-bk="mpi">MPI (超算)</button>
+        <button type="button" id="bShufErr">sampler+shuffle 冲突</button>
+        <button type="button" id="bPulse" class="pri">发一轮同步脉冲</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 16 讲 ASimpleNet(batch=16→4) 与官方 ImageNet DP/DDP 模板，显存与通信量与 ref/layer8.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="PyTorch 单卡、DP 与 DDP 分布式训练代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>拉大 batch_size 到 128：DP 0 号卡先爆 OOM！</b>每张卡 8 GB（8,192 MB）显存上限：DP 下 GPU 0 飙到 8,434 MB 直接炸穿红线（另外三卡才 2,858 MB）；一键切 DDP，四张卡全部稳稳落在 3,998 MB！</span><button type="button" data-try="dpOom">设好这个场景</button></li>
+    <li><span><b>DDP 里同时设 sampler 和 shuffle=True（第 16 讲必踩坑）</b>把 DistributedSampler 传进 DataLoader 时忘了关 shuffle，当场报 ValueError！必须写 shuffle=(train_sampler is None)。</span><button type="button" data-try="shufClash">设好这个场景</button></li>
+    <li><span><b>三大通信后端对比（第 16 讲思考题）</b>切换 NCCL、gloo、MPI：4 卡到 8 卡时，DP 挤在 GPU 0 上的通信量从 6G 暴涨到 14G，而 DDP Ring All-Reduce 每卡永远趋近 2G！</span><button type="button" data-try="backends">设好这个场景</button></li>
+  </ol>
+  <p class="note">显存模型按 ResNet-50 FP32（模型 600 MB、优化器 1200 MB、单样本激活 64 MB、8 GB 卡上限）与 ref/layer8.py 精确一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>.to(device)</b><span>第9–13层所有实战脚本开头都是 device = torch.device("cuda" if is_available else "cpu")。</span></div>
+    <div><b>DistributedSampler</b><span>每轮 epoch 开头调 train_sampler.set_epoch(epoch)，否则每轮各卡读到的顺序一模一样。</span></div>
+    <div><b>rank == 0 守卫</b><span>多卡训练写 TensorBoard 日志和 torch.save(state_dict) 必须包在 if rank == 0: 里。</span></div>
+    <div><b>Seq2SeqTrainer 多卡</b><span>第13层 HuggingFace Trainer 在多卡环境下底层自动启用 DDP，无需自己手写 spawn。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为“单机多卡用 DP，多机才用 DDP”</b>过时的老观念！DP 是单进程多线程，受 Python GIL 拖累且 0 号卡显存/带宽严重不均；PyTorch 官方明确建议即使单机多卡也直接用 DDP。</div>
+    <div><b>模型搬上 GPU 了，数据还在 CPU</b>输入 x 和 model 必须在同一块设备上，漏写一条 x = x.to(device) 立刻报 Expected all tensors to be on the same device。</div>
+    <div><b>以为 CUDA_VISIBLE_DEVICES="3,2,1,0" 后主卡叫 cuda:3</b>环境变量会重新映射可见卡编号：程序里看到的永远是 cuda:0、1、2、3，只是 cuda:0 实际对应物理 3 号卡。</div>
+    <div><b>4 个进程同时往同一个文件 torch.save</b>不加 if rank == 0: 守卫，4 张卡会同时抢写同一个 checkpoint.pth 把权重文件写坏。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer8.py 逐位一致的显存与通信模型 ---------- */
+const CAP=8192;
+function calcMem(mode,totalBS){
+  const m=600,o=1200,a=64,N=4,sub=totalBS/N;
+  if(mode==='single')return {mem:[m+o+totalBS*a,0,0,0],per:[totalBS,0,0,0],spd:1.0,comm:'0 (单卡)'};
+  if(mode==='dp'){
+    const g0=+(m+o+sub*a+totalBS*a*.45+m*1.5).toFixed(1),gx=+(m+sub*a+m*.35).toFixed(1);
+    return {mem:[g0,gx,gx,gx],per:[sub,sub,sub,sub],spd:2.32,comm:'6.0G 挤在 GPU 0'};
+  }
+  const each=+(m+o+sub*a+m*.25).toFixed(1);
+  return {mem:[each,each,each,each],per:[sub,sub,sub,sub],spd:3.68,comm:'1.5G / 卡（均衡）'};
+}
+const BK_INFO={
+  nccl:'NVIDIA 官方多卡通信库，GPU 间 Ring All-Reduce 最快（生产首选）。',
+  gloo:'PyTorch 内置后端，CPU 多进程或无 NCCL 环境兜底，GPU 效率较低。',
+  mpi:'高性能计算（HPC）标准，需额外安装 OpenMPI 等系统库。'
+};
+
+/* ---------- 状态 ---------- */
+let pMode='ddp',totalBS=128,bk='nccl',shufErr=false,allSaveErr=false;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['racks','ddpRing'],code:['ddp0','ddp1'],inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'4 座 GPU 机柜石岛排成方阵，每座岛一根显存柱、上方一道 8 GB 红线（超线即 OOM）。切换 DP 与 DDP，直观对比“所有梯度挤回 GPU 0 的星型瓶颈”和“四卡齐平的青绿 Ring All-Reduce 圆环”。',
+ f:()=>['\\text{DP 通信}:\\ 2(N-1)G\\ (\\text{全压在 GPU 0})\\quad|\\quad\\text{DDP}:\\ \\frac{2(N-1)}{N}G/\\text{卡}',{say:'4 张卡时，DP 把 <b>6G</b> 通信全压在 GPU 0；DDP 每卡仅 <b>1.5G</b>'}],
+ fw:'打通多卡分布式后，下一段立刻进入 CV 与 NLP 五大真实项目实战！'},
+
+{t:'单卡极限：.to(device) 与 OOM 爆炸',on:['racks'],code:['dev0'],own:'pm',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'单机单卡第一步是把模型和每批数据同时 .to(device) 搬进 GPU 0。当总 batch_size 拉到 128 时，单张 8 GB 卡需要 9,992 MB 显存，红柱瞬间冲破 8,192 MB 上限报 CUDA out of memory！',
+ f:()=>['\\text{单卡 }(\\text{batch}=128):\\ 600 + 1200 + 128\\times 64 = \\textcolor{#F43F5E}{9,992\\text{ MB}} > 8,192\\text{ MB}',{say:'把 128 拆给 4 张卡，每张卡只算 32 张图（第 16 讲 ASimpleNet 16→4 同理）'}],
+ fw:'注意：模型和输入张量必须同时 .to(device)，漏掉一边会报跨设备错误。'},
+
+{t:'DataParallel (DP)：为什么 0 号卡先炸？',on:['racks','dpStar'],code:['dp0'],own:'pm',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'一行 nn.DataParallel(model) 最省事，但它只在 1 个进程里跑：GPU 0 把 batch 切成 4 份发下去，算完所有输出和梯度又全挤回 GPU 0 汇总算 Loss、更新主优化器、再广播回副卡！batch=128 时 GPU 0 飙到 8,434 MB 率先 OOM，另外三张卡却只用了 2,858 MB！',
+ f:()=>['\\text{DP (bs=128): GPU 0} = \\textcolor{#F43F5E}{8,434\\text{ MB (OOM!)}} \\quad\\text{GPU 1..3} = 2,858\\text{ MB}',{say:'不仅显存严重歪斜，还受 Python GIL 拖累，4 卡实测加速往往不到 2.4×'}],
+ fw:'所以即使单机多卡，PyTorch 官方也推荐改用下一步的 DDP。'},
+
+{t:'DistributedDataParallel (DDP)：四进程 + Ring All-Reduce',on:['racks','ddpRing'],code:['ddp0','ddp1'],own:'pm',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'mp.spawn 启动 4 个独立进程（rank 0..3），每张卡由 DistributedSampler 直接读互不重叠的 1/4 数据，各自算前向与反向，最后沿青绿圆环（NCCL Ring All-Reduce）把四份梯度同步平均！batch=128 时四根显存柱整齐持平在 3,998 MB，零 OOM 且吞吐飙到 3.68×！',
+ f:()=>['\\text{DDP (bs=128): 4 张卡全部} = \\textcolor{#00F2A9}{3,998\\text{ MB}} \\ll 8,192\\text{ MB}',{say:'点「发一轮同步脉冲」，看青绿梯度粒子沿四卡圆环匀速流转'}],
+ fw:'把两座机柜石岛分到两台机器上，只要 init_process_group 填主节点 IP，同一份 DDP 代码直接变多机多卡！'},
+
+{t:'DDP 工程三规矩：Sampler、rank==0 与通信后端',on:['racks','ddpRing'],code:['ddp1','ddp2'],own:'rules',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'实战上线 DDP 牢记三条规矩：① DataLoader 传了 sampler 就必须设 shuffle=False；② 只有 rank == 0 的主进程才写 checkpoint 和 TensorBoard；③ GPU 多卡选 backend="nccl" 最快，CPU 选 "gloo"，超算环境可用 "mpi"。',
+ f:()=>[{say:`当前后端 <b>${bk.toUpperCase()}</b>：${BK_INFO[bk]}`},{say:shufErr?'<b style="color:#FDA4AF">冲突报错：</b>sampler 与 shuffle=True 不能同时开启！':'<b>安全写法：</b>shuffle=(train_sampler is None)'}],
+ fw:'至此，PyTorch 地基、心跳引擎、监控与多卡扩容全部打通！接下来进入视觉与 NLP 五大实战。'}
+];
+
+const EXPS={
+dpOom:{t:'batch=128 对比：DP 0 号卡先炸 vs DDP 四卡齐平',no:1,step:2,on:['racks','dpStar'],code:['dp0','ddp1'],own:'pm',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'已把总 batch 拉到 128 并切到 DP：看 3D 舞台最左侧的 GPU 0 红柱（8,434 MB）直穿 8 GB 警戒线报 OOM，而 GPU 1–3 只有 2,858 MB 空着大半显存！点一下切到 DDP，四根柱子瞬间整齐落到 3,998 MB。',
+ f:()=>[{say:`当前模式 <b>${pMode.toUpperCase()}</b> · GPU 0 显存：<b>${calcMem(pMode,totalBS).mem[0].toLocaleString()} MB</b>`}],
+ fw:'只要看见 nvidia-smi 里 0 号卡显存远高于其他卡，八成是在用 DataParallel。'},
+
+shufClash:{t:'DistributedSampler + shuffle=True 冲突',no:2,step:4,on:['racks','ddpRing'],code:['ddp1','ddp2'],own:'rules',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'已模拟把 sampler=train_sampler 和 shuffle=True 同时塞进 DataLoader，立刻报 ValueError！正确做法是写 shuffle=(train_sampler is None)，并在每轮开头调 train_sampler.set_epoch(epoch) 实现每轮重新洗牌。',
+ f:()=>[{say:'<b style="color:#FDA4AF">ValueError: sampler option is mutually exclusive with shuffle</b>'}],
+ fw:'这是原专栏第 16 讲官方 ImageNet 模板里的标准防御写法。'},
+
+backends:{t:'通信后端 NCCL / gloo / MPI 对照（第 16 讲思考题）',no:3,step:4,on:['racks','ddpRing'],code:['ddp0','ddp2'],own:'bk',inset:'mem',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.08,.34,1)),
+ d:'点选上方三种后端查看适用场景：NVIDIA GPU 集群首选 NCCL（支持 NVLink/InfiniBand 硬件加速）；CPU 或 Windows 调试用内置 gloo；传统 HPC 超算机群用 MPI。',
+ f:()=>[{say:`<b>${bk.toUpperCase()}：</b>${BK_INFO[bk]}`},{say:'8 卡扩展时：DP 0 号卡通信量涨到 <b>14G</b>，DDP 每卡仅 <b>1.75G</b>'}],
+ fw:'Ring All-Reduce 的神奇之处在于：不管加到 8 卡还是 64 卡，每张卡的通信总量上限永远不超过 2G。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('dev0','device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")');
+  if(pMode==='single'){
+    const r=calcMem('single',totalBS);
+    add('dev0','model.to(device);  x, y = x.to(device), y.to(device)',`# 单卡 bs=${totalBS} → ${r.mem[0]} MB${r.mem[0]>CAP?' (OOM!)':''}`,1);
+    return L;
+  }
+  if(pMode==='dp'){
+    const r=calcMem('dp',totalBS);
+    add('dp0','model = nn.DataParallel(model, device_ids=[0, 1, 2, 3])  # 单进程');
+    add('dp0',`# 总 bs=${totalBS} → 每卡 ${totalBS/4}，但全挤回 GPU 0 汇总`,`# GPU0=${r.mem[0]}MB${r.mem[0]>CAP?' (OOM!)':''}, GPU1=${r.mem[1]}MB`,1);
+    return L;
+  }
+  const r=calcMem('ddp',totalBS);
+  add('ddp0',`dist.init_process_group(backend="${bk}", world_size=4, rank=rank)`);
+  add('ddp1','train_sampler = DistributedSampler(dataset)');
+  add('ddp1',`loader = DataLoader(dataset, batch_size=${totalBS/4}, sampler=train_sampler, shuffle=${shufErr?'True  # 报错！':'False'})`,shufErr?'# ValueError: mutually exclusive!':`# 每卡 bs=${totalBS/4}, 显存全为 ${r.mem[0]}MB`,1);
+  add('ddp1','model = DistributedDataParallel(model.to(rank), device_ids=[rank])');
+  add('ddp2','if rank == 0: torch.save(model.module.state_dict(), "ckpt.pth")  # 只由主卡存盘');
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:900});
+  MV.view(S,'raised',{fov:30});
+
+  // 4 座 GPU 机柜石岛（0 在前左、1 前右、2 后右、3 后左，形成清晰环）
+  const coords=[[-2.8,1.55],[2.8,1.55],[2.8,-1.85],[-2.8,-1.85]];
+  E.coords=coords;E.pillars=[];E.gpuLbs=[];E.ceilRings=[];
+  const capH=2.4; // 8192 MB 对应的高度
+  coords.forEach(([gx,gz],i)=>{
+    MV.island(S,{group:'racks',x:gx,y:-.8,z:gz,w:2.5,d:2.1});
+    const pl=MV.pillar(S,{group:'racks',at:[gx,-.8,gz],size:.72,scale:CAP,maxH:capH,kind:'sign',value:4000});
+    E.pillars.push(pl);
+    // 8 GB 红线警戒框
+    const ring=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.15,.03,1.15)),new THREE.LineBasicMaterial({color:0xF43F5E,transparent:true,opacity:.85}));
+    ring.position.set(gx,-.8+capH,gz);S.add('racks',ring);E.ceilRings.push(ring);
+    E.gpuLbs.push(S.label(`<b>GPU ${i}</b>`,[gx,-.8+capH+.45,gz],{group:'racks',cls:i===0?'ac':'sm'}));
+  });
+
+  // DP 星型通信管道（全指向 GPU 0）
+  E.dpTubes=[1,2,3].map(i=>PTV.tube(S,'dpStar',[V3(coords[i][0],.9,coords[i][1]),V3((coords[i][0]+coords[0][0])/2,1.9,(coords[i][1]+coords[0][1])/2),V3(coords[0][0],1.15,coords[0][1])],0xF97316,.82,.038));
+
+  // DDP 环状 Ring All-Reduce 管道（0→1→2→3→0）
+  E.ddpTubes=[0,1,2,3].map(i=>{
+    const a=coords[i],b=coords[(i+1)%4];
+    return PTV.tube(S,'ddpRing',[V3(a[0],1.0,a[1]),V3((a[0]+b[0])/2,1.55,(a[1]+b[1])/2),V3(b[0],1.0,b[1])],0x34D399,.85,.038);
+  });
+
+  B.all=PTV.b3(-4.5,4.5,-1.2,2.6,-3.2,3.0);
+  S.box('all',{x:0,y:.7,w:9.5,h:6});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function pulse(){
+  if(!S)return;
+  S.clearSparks();
+  if(pMode==='dp'){
+    E.dpTubes.forEach((tb,i)=>{for(let k=0;k<3;k++)S.spark(tb.curve.getPoint(0),tb.curve.getPoint(1),{delay:k*.18+i*.06,color:S.C.neg,dur:.7})});
+  }else if(pMode==='ddp'){
+    E.ddpTubes.forEach((tb,i)=>{for(let k=0;k<3;k++)S.spark(tb.curve.getPoint(0),tb.curve.getPoint(1),{delay:i*.16+k*.2,color:S.C.res,dur:.65})});
+  }
+}
+
+function draw(){
+  if(!S)return;
+  const r=calcMem(pMode,totalBS);
+  S.show('dpStar',pMode==='dp',-1);
+  S.show('ddpRing',pMode==='ddp',-1);
+  for(let i=0;i<4;i++){
+    const mb=r.mem[i],oom=mb>CAP;
+    // 超 8192 MB 用负色（琥珀橙红）警示 OOM，否则冰蓝正色
+    E.pillars[i].set(oom?-mb:mb);
+    E.gpuLbs[i].el.innerHTML=`<b>GPU ${i}</b> · ${mb?Math.round(mb).toLocaleString()+' MB':'空闲'}${oom?' <span style="color:#FDA4AF">OOM!</span>':''}`;
+    E.gpuLbs[i].el.className='lb '+(oom?'err':mb?'ok':'sm');
+  }
+}
+
+function ui(){
+  const r=calcMem(pMode,totalBS),oom0=r.mem[0]>CAP;
+  $('#rMode').textContent=pMode==='single'?'单卡 GPU 0':pMode==='dp'?'DataParallel (DP)':'DDP (4 进程)';
+  $('#rBS').textContent=`${totalBS} / ${r.per[0]}`;
+  $('#rG0').textContent=`${Math.round(r.mem[0]).toLocaleString()} MB · ${oom0?'爆显存 OOM!':'正常'}`;
+  $('#rSpd').textContent=`${r.spd}× · ${r.comm}`;
+  $('#sBS').value=totalBS;$('#oBS').textContent=String(totalBS);
+  $$('[data-pm]').forEach(q=>q.classList.toggle('on',q.dataset.pm===pMode));
+  $$('[data-bk]').forEach(q=>q.classList.toggle('on',q.dataset.bk===bk));
+  $('#bShufErr').classList.toggle('on',shufErr);
+  let err='';
+  if(shufErr)err='ValueError: sampler option is mutually exclusive with shuffle（传了 DistributedSampler 后必须把 shuffle 设为 False！）';
+  else if(oom0)err=`RuntimeError: CUDA out of memory on GPU 0 (${Math.round(r.mem[0])} MB > 8,192 MB) — ${pMode==='dp'?'DP 把汇总与优化器全压在 GPU 0，切换 DDP 立刻均衡！':'单卡装不下，请改用 4 卡 DDP！'}`;
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML=`<b>后端 ${bk.toUpperCase()}：</b>${BK_INFO[bk]}`;
+}
+
+function inset(k,svg,txt){
+  const r=calcMem(pMode,totalBS);
+  txt.innerHTML=`4 卡显存（MB），虚线为 <b style="color:#F43F5E">8,192 MB 上限</b>`;
+  PTV.chart(svg,{x:[0,4],y:[0,10500],l:38,xt:[[.5,'GPU 0'],[1.5,'GPU 1'],[2.5,'GPU 2'],[3.5,'GPU 3']],yt:[0,4096,8192],grid:1,
+    bars:r.mem.map((v,i)=>({x0:i+.18,x1:i+.82,y:v,c:v>CAP?'#F43F5E':pMode==='ddp'?'#00F2A9':'#38BDF8'})),
+    lines:[{p:[[0,CAP],[4,CAP]],c:'#F43F5E',w:1.5,dash:'4 3'}]});
+}
+
+const OWN={
+  pm:()=>`<div class="seg"><span>切模式</span>${[['single','单卡'],['dp','DP (4卡)'],['ddp','DDP (4卡)']].map(([k,s])=>`<button type="button" data-pm="${k}" class="${pMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  rules:()=>`<div class="btns"><button type="button" class="pri" data-do="shuf">${shufErr?'修复 shuffle=False':'触发 sampler+shuffle 报错'}</button><button type="button" data-do="pulse">发一轮 All-Reduce 脉冲</button></div>`,
+  bk:()=>`<div class="seg"><span>后端</span>${['nccl','gloo','mpi'].map(k=>`<button type="button" data-bk="${k}" class="${bk===k?'on':''}">${k.toUpperCase()}</button>`).join('')}</div>`
+};
+
+const L8=PTV.lesson({
+  n:8,steps:STEPS,exps:EXPS,
+  groups:['racks','dpStar','ddpRing'],base:['racks'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[1,2,4],hi:['loader','model(x)','backward()'],note:{1:'DistributedSampler 分片读数据',2:'DDP 包装模型',4:'反向自动触发 Ring All-Reduce 同步梯度'}}),
+  enter(s,{exp}){
+    shufErr=false;
+    if(exp==='dpOom'){pMode='dp';totalBS=128}
+    else if(exp==='shufClash'){pMode='ddp';shufErr=true}
+    else if(exp==='backends'){pMode='ddp';totalBS=128}
+    else if(L8.is(1)){pMode='single';totalBS=128}
+    else if(L8.is(2)){pMode='dp';totalBS=128}
+    else{pMode='ddp';totalBS=128}
+  },
+  after(){pulse()}
+});
+
+$('#sBS').addEventListener('input',e=>{totalBS=+e.target.value;L8.refresh(true)});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.pm){pMode=t.dataset.pm;L8.refresh(true);pulse()}
+  else if(t.dataset.bk){bk=t.dataset.bk;L8.refresh(true)}
+  else if(t.id==='bShufErr'||t.dataset.do==='shuf'){pMode='ddp';shufErr=!shufErr;L8.refresh(true)}
+  else if(t.id==='bPulse'||t.dataset.do==='pulse'){pulse()}
+});
+L8.start();
+}
+</script>
+</body>
+</html>

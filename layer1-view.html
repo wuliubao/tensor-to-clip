@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第1层 换壳不搬家（Stride、视图与暗雷一）</title>
+<meta name="description" content="为什么 permute 之后调用 view 会报错？为什么改一个切片会把原图改花？用 3D 步长指针与真实 8×8 小猫像素图拆解 stride、连续性、浅拷贝事故与 RGB/BGR 暗雷一。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第1层：换壳不搬家（Stride、视图与暗雷一）</h1>
+<p><code>permute()</code>、<code>transpose()</code> 和切片根本不搬动底层字节，只是把索引卡片上的步长（<code>stride</code>）改了。没分清“改卡片”还是“搬内存”，就会撞上 <code>view()</code> 报错、浅拷贝改花上一帧，以及 <strong>暗雷一：RGB / BGR 静默翻车</strong>。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="RGB 与 BGR 置信度对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#EA8A34"></i>赛璐璐主角：真实世界小猫 · <i style="background:#3b9b4a"></i>代码雨：底层字节 · <i style="background:#5FE3FF"></i>线框：stride 逻辑壳（不搬家） · <i style="background:var(--acc)"></i>连续 / 安全 · <i style="background:var(--neg)"></i>不连续 / 通道错位</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>shape / stride</span><output id="rStride">(2, 8) / (8, 1)</output></div>
+      <div><span>is_contiguous()</span><output id="rContig">True（连续）</output></div>
+      <div class="big"><span>内存块份数 / 读图</span><output id="rMem">1 份 · RGB</output></div>
+      <div><span>小猫分类置信度</span><output id="rProb">98.5%</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="视图与连续性操作">
+        <span>张量变换</span>
+        <button type="button" data-op="v28" class="on">view(2,8)</button>
+        <button type="button" data-op="perm">permute(1,0)</button>
+        <button type="button" data-op="v44">调 view(4,4)</button>
+        <button type="button" data-op="resh">reshape / contiguous</button>
+      </div>
+      <div class="seg" role="group" aria-label="浅拷贝与暗雷一开关">
+        <span>拷贝与读图</span>
+        <button type="button" data-cp="view" class="on">浅拷贝 view()</button>
+        <button type="button" data-cp="copy">深拷贝 copy()</button>
+        <button type="button" id="bMut">改 b[0,0]=111</button>
+        <button type="button" id="bSwap">切 OpenCV (BGR)</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现专栏第 03、04 讲真实代码与事故，所有数字与 ref/layer1.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="Stride、视图拷贝与 RGB/BGR 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>亲手触发 view(4,4) 崩溃（第 04 讲原码）</b>先 view(2,8) 再 permute(1,0)，步长变成 (1,8) 不再连续；此时强行调 view(4,4) 立刻报 RuntimeError，再点 reshape(4,4) 自动拷贝出新内存恢复。</span><button type="button" data-try="viewBoom">设好这个场景</button></li>
+    <li><span><b>暗雷一（上）：方远手机人像分割浅拷贝事故</b>第 03 讲真实经历：可视化模块拿上一帧输出的浅拷贝画绿框，直接改花了送给下一帧的输入张量！切到深拷贝 .copy() 彻底隔离。</span><button type="button" data-try="shallowBug">设好这个场景</button></li>
+    <li><span><b>暗雷一（下）：Pillow (RGB) vs OpenCV (BGR) 静默翻车</b>同一只暖橘色小猫，训练用 Pillow 读成 RGB（预测猫概率 98.5%），上线换成 OpenCV 读成 BGR，红蓝通道互换小猫发蓝，零报错却暴跌到 2.0%！</span><button type="button" data-try="bgrTrap">设好这个场景</button></li>
+  </ol>
+  <p class="note">本页 8×8 小猫像素矩阵与 RGB/BGR 分类器分数均实时计算，与 ref/layer1.py 完全一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>contiguous() / reshape()</b><span>第12层微调 BERT 前，多头注意力 transpose 后的张量常做 .contiguous().view(...) 压平。</span></div>
+    <div><b>HWC ↔ CHW 通道顺序</b><span>第5层 transforms.ToTensor() 自动把 PIL 的 (H,W,C) 转置成 PyTorch 的 (C,H,W)。</span></div>
+    <div><b>只读视图 np.asarray(PIL)</b><span>第03讲直接修改 np.asarray(im)[:,:,1:]=0 会报 read-only 错，需先 np.array(im) 深拷贝。</span></div>
+    <div><b>from_numpy 共享内存</b><span>CPU 上 torch.from_numpy(a) 与原 NumPy 共享内存，省拷贝但改一边另一边跟着变。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>以为 transpose / permute 会搬动内存</b>它们都是 O(1) 瞬间完成的“换卡片”操作，只改 shape 和 stride，底层字节丝毫未动；所以之后内存不再连续，才让 view() 罢工。</div>
+    <div><b>以为切片 a[:, 1:3] 会复制一份</b>在 NumPy 和 PyTorch 里，普通切片都是视图（浅拷贝）。想安全修改而不污染原数据，必须显式 .copy() 或 .clone()。</div>
+    <div><b>以为 reshape 永远比 view 慢</b>当张量本身连续时，reshape() 会直接返回零拷贝视图，和 view() 一样快；只有不连续时它才会自动兜底拷一份新内存。</div>
+    <div><b>以为读图框架混用会报错</b>Pillow 是 RGB，OpenCV 是 BGR，两者都是 (H, W, 3) uint8——形状和类型分毫不差，代码一行不报错，模型却彻底判反！</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@pleintoon--v1.1.0/plugins/pleintoon/skills/pleintoon-render-style/assets/pleintoon/pleintoon.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@matrix-code--v1.2.0/plugins/matrix-code/skills/matrix-code-render-style/assets/matrix/matrix-code.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 精确计算（与 ref/layer1.py 逐位一致） ---------- */
+const X16=[...Array(16).keys()];
+const MAT_2x8=[X16.slice(0,8),X16.slice(8,16)];
+const MAT_8x2=[...Array(8)].map((_,r)=>[r,r+8]);
+const PERM_FLAT=MAT_8x2.flat();
+const CONTIG_4x4=[0,1,2,3].map(r=>PERM_FLAT.slice(r*4,r*4+4));
+
+// 8×8 暖橘小猫像素图（与 ref/layer1.py 完全一致）
+const CAT_MASK=[
+  [0,1,0,0,0,0,1,0],[0,1,1,0,0,1,1,0],[0,1,1,1,1,1,1,0],[0,1,3,1,1,3,1,0],
+  [0,1,1,2,2,1,1,0],[0,0,1,2,2,1,0,0],[0,0,1,1,1,1,0,0],[0,0,1,0,0,1,0,0]
+];
+const CAT_PAL={0:[24,38,68],1:[235,138,52],2:[246,232,205],3:[22,24,30]};
+const CAT_RGB=CAT_MASK.map(row=>row.map(k=>CAT_PAL[k]));
+const CAT_BGR=CAT_RGB.map(row=>row.map(p=>[p[2],p[1],p[0]]));
+
+function scoreCat(img){
+  let rs=0,bs=0,n=0;
+  for(let r=2;r<7;r++)for(let c=1;c<7;c++){rs+=img[r][c][0]/255;bs+=img[r][c][2]/255;n++}
+  const diff=(rs-bs)/n,logit=8.5*diff+0.15,prob=1/(1+Math.exp(-logit));
+  return {diff,logit,prob};
+}
+const RGB_RES=scoreCat(CAT_RGB),BGR_RES=scoreCat(CAT_BGR);
+
+/* ---------- 状态 ---------- */
+let opMode='v28',copyMode='view',mutated=false,bgr=false,roErr=false;
+let S=null,codeFX=null,wireFX=null;
+const E={},B={};
+
+function opInfo(){
+  if(opMode==='v28')return {sh:'(2, 8)',st:'(8, 1)',contig:true,copies:1,err:''};
+  if(opMode==='perm')return {sh:'(8, 2)',st:'(1, 8)',contig:false,copies:1,err:''};
+  if(opMode==='v44')return {sh:'(8, 2)',st:'(1, 8)',contig:false,copies:1,err:'RuntimeError: view size is not compatible with input tensor\'s size and stride (at least one dimension spans across two contiguous subspaces). Use .reshape(...) instead.'};
+  return {sh:'(4, 4)',st:'(4, 1)',contig:true,copies:2,err:''};
+}
+
+/* ---------- 步骤与小实验 ---------- */
+const STEPS=[
+{t:'全程总览',on:['mem16','w28','cage','catHero','catPix'],code:['v28','perm','rgb'],look:'wire',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.26,1)),
+ d:'左边是一只真实世界的小猫（赛璐璐画法）和它被读进内存后的 8×8 RGB 像素墙；右边是 16 格一维内存槽和罩在上面的线框逻辑壳。这一层只讲透一件事：换壳（改 stride / 浅拷贝）和搬家（深拷贝 / contiguous）的区别。',
+ f:()=>['\\text{offset}(r, c) = r \\cdot \\text{stride}_0 + c \\cdot \\text{stride}_1',{say:'同样 16 格内存，改 stride 就能零拷贝转置；但一碰 view() 就露馅'}],
+ fw:'暗雷一（RGB/BGR 与浅拷贝污染）是真实上线最隐蔽的一类零报错事故。'},
+
+{t:'步长 stride：定位二维格子的跳步公式',on:['mem16','w28','cage'],code:['v28'],look:'wire',own:'op',
+ cam:()=>PTV.fit(S,[B.stride],PTV.dir(.05,.28,1)),
+ d:'(2, 8) 的张量在底层就是 0 到 15 一排砖块。往下跳一行要跨过 8 格，往右跳一列只跨 1 格，所以 stride = (8, 1)。顺着行列读下去正好是 0, 1, 2, …, 15 一条直线，is_contiguous() 为 True。',
+ f:()=>['\\text{shape}=(2,8),\\quad \\text{stride}=(8,1),\\quad \\text{offset}(1,2)=1\\times 8+2\\times 1=10',{say:'内存按顺序紧密排布：<b>is_contiguous() = True</b>'}],
+ fw:'步长是理解 PyTorch 一切零拷贝视图的钥匙。'},
+
+{t:'permute 根本没搬家，只是改了步长卡片',on:['mem16','w82','cage'],code:['perm','v44'],look:'wire',own:'op',
+ cam:()=>PTV.fit(S,[B.stride],PTV.dir(.05,.28,1)),
+ d:'调 x.permute(1, 0) 转成 (8, 2)：仔细看底下那条一维内存槽——16 块砖一个像素都没动！PyTorch 只把步长改成了 stride = (1, 8)：同一行里两个相邻元素 [0, 8] 在内存里居然隔了 8 格！内存不再连续，此时强行调 .view(4, 4) 立刻报错。',
+ f:()=>['\\text{permute}(1,0):\\ \\text{shape}=(8,2),\\quad \\text{stride}=(1,8)\\quad(\\text{不连续！})',{say:opMode==='v44'?'<b style="color:#FDA4AF">view(4,4) 报错！</b>它发誓绝不拷贝，遇到不连续直接罢工':'点「调 view(4,4)」亲手复现报错，再点「reshape / contiguous」'}],
+ fw:'第 12 层多头注意力 transpose 之后想拼回 (B, L, D)，必须 .contiguous().view(...) 或 .reshape(...)。'},
+
+{t:'reshape 与 contiguous：实在不连续就搬一次家',on:['mem16','memCopy','w44','cage'],code:['resh'],look:'wire',own:'op',
+ cam:()=>PTV.fit(S,[B.stride2],PTV.dir(.05,.28,1)),
+ d:'点「reshape / contiguous」，底下立刻新开出第二条一维内存槽，把按 [0, 8, 1, 9, 2, 10, …] 顺序读出的 16 个数老老实实重新排成一条直线，步长变回连续的 (4, 1)，这时再变 (4, 4) 畅通无阻。',
+ f:()=>['\\text{contiguous().view}(4,4) \\equiv \\text{reshape}(4,4)',{eq:'第0行: [0, 8, 1, 9]  (stride = (4, 1), 新内存块)'}],
+ fw:'日常代码里拿不准是否连续，直接用 .reshape() 最省心；只有在要强保证零拷贝时才用 .view()。'},
+
+{t:'浅拷贝（视图）vs 深拷贝：方远人像分割事故',on:['cpPair'],code:['cp0','cp1','cp2'],look:'wire',own:'cp',
+ cam:()=>PTV.fit(S,[B.cp],PTV.dir(.04,.24,1)),
+ d:'把上一帧输出交给画图模块可视化：如果用的是浅拷贝（b = a.view() 或切片），两张标签指向底下同一排内存槽。往 b[0,0] 写入 111 涂色，a[0] 瞬间同步变成 111——这就是方远在手机人像分割项目里亲历的隐蔽事故！改用 .copy() / .clone() 另开一份才彻底隔离。',
+ f:()=>[{say:copyMode==='view'?(mutated?'<b style="color:#FDA4AF">浅拷贝污染已发生：</b>只改了 b[0,0]=111，原数组 a[0] 也变成了 111！':'<b>浅拷贝 view()：</b>a 和 b 共享同一块底层内存'):(mutated?'<b>深拷贝安全隔离：</b>b[0,0]=111，原数组 a[0] 稳稳保持 0！':'<b>深拷贝 copy()：</b>各自独占一块内存')},{say:roErr?'<b style="color:#FDA4AF">只读报错：</b>np.asarray(PIL.Image) 返回只读视图，直接改像素报 ValueError！':''}],
+ fw:'记住第 03 讲两条规矩：从 PIL 转可写数组用 np.array(im)；传给下游前拿不准就 .copy() / .clone()。'},
+
+{t:'暗雷一：Pillow (RGB) vs OpenCV (BGR) 静默翻车',on:['catHero','catPix'],code:['rgb','bgr'],look:'codeOff',own:'bgr',inset:'prob',
+ cam:()=>PTV.fit(S,[B.cat],PTV.dir(.06,.24,1)),
+ d:'看左边这只暖橘色小猫：训练时用 Pillow 读图，三通道顺序是 R-G-B，暖橘毛发 R 远高于 B，模型给出 98.5% 置信度“是猫”。上线换成 OpenCV 的 cv2.imread，通道顺序悄悄倒成 B-G-R——整只橘猫在模型眼里瞬间变成“蓝精灵”，代码一行报错都没有，猫的置信度却从 98.5% 暴跌到 2.0%！',
+ f:()=>bgr
+   ?['\\text{OpenCV (BGR):}\\ \\overline{R-B} = -0.4748 \\implies P(\\text{猫}) = \\textcolor{#F97316}{2.0\\%}',{say:'<b style="color:#FDA4AF">零报错翻车！</b>训练与推理读图库不统一，红蓝通道静默颠倒'}]
+   :['\\text{Pillow (RGB):}\\ \\overline{R-B} = +0.4748 \\implies P(\\text{猫}) = \\textcolor{#00F2A9}{98.5\\%}',{say:'PyTorch / Torchvision 默认全部基于 Pillow (RGB)'}],
+ fw:'拆完暗雷一，第 5 层还会拆暗雷二（Resize 传整数把长海报裁残）。'}
+];
+
+const EXPS={
+viewBoom:{t:'亲手触发 view(4,4) 崩溃',no:1,step:2,on:['mem16','w82','cage'],code:['v28','perm','v44','resh'],look:'wire',own:'op',
+ cam:()=>PTV.fit(S,[B.stride],PTV.dir(.05,.28,1)),
+ d:'已经连续执行了 view(2,8) → permute(1,0) → view(4,4)，触发第 04 讲原样报错！因为 permute 把步长改成了 (1, 8) 不再连续。点「reshape / contiguous」看它如何新抄一份连续内存把错修好。',
+ f:()=>[{say:`当前状态：<b>shape=${opInfo().sh}，stride=${opInfo().st}，连续=${opInfo().contig}</b>`}],
+ fw:'只要看见 "view size is not compatible with input tensor\'s size and stride"，就是不连续了。'},
+
+shallowBug:{t:'方远手机人像分割浅拷贝事故',no:2,step:4,on:['cpPair'],code:['cp0','cp1','cp2'],look:'wire',own:'cp',
+ cam:()=>PTV.fit(S,[B.cp],PTV.dir(.04,.24,1)),
+ d:'模拟两帧流水线：b = a.view() 共享同一块内存。可视化刚刚往 b[0,0] 写入了 111（标记绿框），结果把要传给下一帧推理的原张量 a[0] 也悄悄改成了 111！切到「深拷贝 copy()」重试，原张量丝毫无损。',
+ f:()=>[{say:`a = <b>[${mutated&&copyMode==='view'?111:0}, 1, 2, 3, 4, 5]</b>`},{say:`b[0, 0] = <b>${mutated?111:0}</b>`}],
+ fw:'这也是第 03 讲为什么特别对比 np.asarray（浅拷贝/只读）与 np.array（深拷贝）。'},
+
+bgrTrap:{t:'暗雷一：RGB / BGR 静默通道反转',no:3,step:5,on:['catHero','catPix'],code:['rgb','bgr'],look:'codeOff',own:'bgr',inset:'prob',
+ cam:()=>PTV.fit(S,[B.cat],PTV.dir(.06,.24,1)),
+ d:'已经切换为 OpenCV (BGR) 读图：画面上暖橘小猫的像素墙瞬间发蓝，通道均值差从 +0.475 倒成 −0.475，分类器置信度从 98.5% 掉到 2.0%，控制台没有任何异常！点「切回 Pillow (RGB)」或加 cv2.cvtColor(..., cv2.COLOR_BGR2RGB) 立刻恢复。',
+ f:()=>[{say:`Pillow RGB 置信度：<b>98.5%</b> vs OpenCV BGR 置信度：<b style="color:#FDA4AF">2.0%</b>`}],
+ fw:'线上推理服务如果用 OpenCV 解码图片，进模型前第一件事就是转 RGB！'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  if(L1.is(4)||L1.is('shallowBug')){
+    add('cp0','import numpy as np; from PIL import Image');
+    add('cp1','a = np.arange(6)');
+    add('cp1',copyMode==='view'?'b = a.view(); b.shape = (2, 3)  # 浅拷贝：共享内存！':'b = a.copy().reshape(2, 3)      # 深拷贝：新开内存');
+    add('cp2',mutated?'b[0, 0] = 111':'# 点按钮修改 b[0, 0] = 111',mutated?`# → a[0] = ${copyMode==='view'?111:0}`:'',1);
+    if(roErr)add('cp2','im = np.asarray(Image.open("jk.jpg")); im[:,:,1:] = 0','# ValueError: read-only!',1);
+    return L;
+  }
+  if(L1.is(5)||L1.is('bgrTrap')){
+    add('rgb','from PIL import Image; import cv2');
+    add('rgb','im_pil = np.array(Image.open("cat.jpg"))',`# RGB → 预测猫概率 ${(RGB_RES.prob*100).toFixed(1)}%`,1);
+    add('bgr','im_cv2 = cv2.imread("cat.jpg")',`# BGR 暗雷！→ 预测猫概率 ${(BGR_RES.prob*100).toFixed(1)}%`,1);
+    add('bgr','im_fix = cv2.cvtColor(im_cv2, cv2.COLOR_BGR2RGB)','# 修复：转回 RGB 再送入模型');
+    return L;
+  }
+  add('v28','import torch');
+  add('v28','x = torch.arange(16).view(2, 8)',`# stride=(8, 1), contiguous=True`,1);
+  add('perm','y = x.permute(1, 0)',`# shape=(8, 2), stride=(1, 8), contiguous=False`,1);
+  add('v44','# y.view(4, 4)  → RuntimeError: view size is not compatible!',opMode==='v44'?'# ← 已触发报错！':'',opMode==='v44'?1:0);
+  add('resh','z = y.contiguous().view(4, 4)  # 等价于 y.reshape(4, 4)',`# 第0行 → [${CONTIG_4x4[0].join(', ')}], stride=(4,1)`,1);
+  return L;
+}
+
+/* ---------- 赛璐璐小猫（pleintoon.js 接法，与 pgviz 一致） ---------- */
+function buildToonCat(S){
+  let toonOk=false;
+  if(window.PT){
+    try{
+      PT.init(S.renderer);
+      PT.air({sun:[-6,7,4],ambUp:[.72,.74,.92],ambDown:[.56,.58,.78],rim:'#ffe8cc'});
+      PT.uniforms.uRimK.value=.35;
+      const no=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1,THREE.RGBAFormat);no.needsUpdate=true;
+      PT.uniforms.uShadowA.value=PT.uniforms.uShadowB.value=no;
+      S.onFrame(t=>{PT.uniforms.uTime.value=t;PT.uniforms.uPx.value=S.renderer.getPixelRatio()});
+      toonOk=true;
+    }catch(_){}
+  }
+  const mat=(hex,flat)=>toonOk?PT.toon(hex,{flat:!!flat,rim:1.0,stroke:1.1}):new THREE.MeshLambertMaterial({color:hex});
+  const g=new THREE.Group();g.position.set(-4.35,-.62,0);
+  const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,rz=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.rotation.z=rz;g.add(o);return o};
+  const fur=mat('#EA8A34'),belly=mat('#F6E8CD'),eye=mat('#16181E',true),nose=mat('#F472B6',true);
+  add(new THREE.SphereGeometry(.56,22,16),fur,0,.62,0,.95,1.08,.85);         // 身子
+  add(new THREE.SphereGeometry(.42,18,14),belly,0,.55,.22,.82,.92,.65);      // 白肚皮
+  add(new THREE.SphereGeometry(.46,22,16),fur,0,1.42,.08,1.05,.96,.95);      // 头
+  add(new THREE.ConeGeometry(.18,.38,14),fur,-.3,1.88,.04,1,1,1,.25);        // 左耳
+  add(new THREE.ConeGeometry(.18,.38,14),fur,.3,1.88,.04,1,1,1,-.25);        // 右耳
+  add(new THREE.SphereGeometry(.065,12,10),eye,-.17,1.48,.48);               // 左眼
+  add(new THREE.SphereGeometry(.065,12,10),eye,.17,1.48,.48);                // 右眼
+  add(new THREE.SphereGeometry(.055,10,8),nose,0,1.35,.52);                  // 鼻头
+  g.userData.matrixCode=false;
+  S.add('catHero',g);
+  MV.island(S,{group:'catHero',x:-4.35,y:-.7,z:0,w:2.2,d:2.2});
+  S.label('真实世界小猫<br><span>pleintoon 赛璐璐</span>',[-4.35,1.65,0],{group:'catHero',cls:'ac'});
+  return g;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左侧：pleintoon 真实小猫 + 8×8 RGB/BGR 像素矩阵墙
+  buildToonCat(S);
+  const pxGeo=new THREE.BoxGeometry(.34,.34,.22);
+  E.catMesh=new THREE.InstancedMesh(pxGeo,new THREE.MeshLambertMaterial({color:0xffffff}),64);
+  E.catMesh.frustumCulled=false;E.catMesh.userData.matrixCode=false;
+  const M=new THREE.Matrix4(),tc=new THREE.Color();
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const i=r*8+c;M.makeTranslation(-1.4+(c-3.5)*.37,2.15-r*.37,.15);
+    E.catMesh.setMatrixAt(i,M);E.catMesh.setColorAt(i,tc.setRGB(CAT_RGB[r][c][0]/255,CAT_RGB[r][c][1]/255,CAT_RGB[r][c][2]/255));
+  }
+  E.catMesh.instanceMatrix.needsUpdate=true;E.catMesh.instanceColor.needsUpdate=true;
+  S.add('catPix',E.catMesh);
+  MV.island(S,{group:'catPix',x:-1.4,y:-.7,z:0,w:3.4,d:1.8});
+  E.catTitle=S.label('<b>Pillow (RGB)</b> · 猫概率 98.5%',[-1.4,2.75,.15],{group:'catPix',cls:'ok'});
+
+  // 2) 右侧：16 格一维物理内存槽 + (2,8)/(8,2)/(4,4) 逻辑墙 + 第二条拷贝内存槽
+  E.mem16=PTV.memoryStrip(S,{group:'mem16',n:16,x:2.6,y:-.85,z:1.25,cell:.42,gap:.05,h:.26,prefix:'',matrix:false});
+  E.mem16.set(X16,{scale:16,fmt:v=>String(v)});
+  S.label('原始一维内存 Storage #1（16 格始终不动）',[2.6,-1.4,1.9],{group:'mem16',cls:'sm'});
+
+  E.memCopy=PTV.memoryStrip(S,{group:'memCopy',n:16,x:2.6,y:-1.65,z:2.35,cell:.42,gap:.05,h:.26,prefix:'',matrix:false});
+  E.memCopy.set(PERM_FLAT,{scale:16,colors:PERM_FLAT.map(()=>0x00F2A9),fmt:v=>String(v)});
+  S.label('新拷贝内存 Storage #2（contiguous 新排成直线）',[2.6,-2.2,2.95],{group:'memCopy',cls:'ok'});
+
+  E.w28=NV.wall(S,{id:'w28',x:2.6,y:1.55,rows:2,cols:8,cell:.58,scale:16,depth:[.16,.55],label:'x.view(2, 8)',sub:'stride=(8, 1) · 连续'});
+  E.w28.set(MAT_2x8);
+  E.w82=NV.wall(S,{id:'w82',x:2.6,y:1.55,rows:8,cols:2,cell:.38,scale:16,depth:[.16,.55],label:'x.permute(1, 0) → (8, 2)',sub:'stride=(1, 8) · 不连续'});
+  E.w82.set(MAT_8x2);
+  E.w44=NV.wall(S,{id:'w44',x:2.6,y:1.55,rows:4,cols:4,cell:.52,scale:16,depth:[.16,.55],label:'y.reshape(4, 4)',sub:'stride=(4, 1) · 新内存已连续'});
+  E.w44.set(CONTIG_4x4);
+  E.cage=PTV.viewCage(S,{group:'cage',x:2.6,y:1.55,z:.2,w:4.9,h:1.4,d:.85,mode:'frag',wireColor:'#5FE3FF',label:'stride 逻辑壳'});
+
+  // 3) 第 4 步：浅拷贝 vs 深拷贝对照区
+  E.cpMemA=PTV.memoryStrip(S,{group:'cpPair',n:6,x:0,y:-.8,z:.9,cell:.82,gap:.08,h:.3,prefix:'[',matrix:false});
+  E.cpMemB=PTV.memoryStrip(S,{group:'cpPair',n:6,x:0,y:-1.65,z:2.1,cell:.82,gap:.08,h:.3,prefix:'新[',matrix:false});
+  E.cpMemB.mesh.userData.nvManual=true;
+  E.cpWallA=NV.wall(S,{id:'cpPair',x:-2.1,y:1.55,rows:1,cols:6,cell:.54,scale:12,depth:[.18,.55],label:'上一帧原张量 a',sub:'(6,)'});
+  E.cpWallB=NV.wall(S,{id:'cpPair',x:2.3,y:1.55,rows:2,cols:3,cell:.58,scale:12,depth:[.18,.55],label:'可视化视图 b',sub:'(2, 3)'});
+  E.cpTag=S.label('',[0,2.7,.2],{group:'cpPair',cls:'ok'});
+
+  B.all=PTV.b3(-5.8,6.6,-1.6,3.2,-1.0,2.4);
+  B.stride=PTV.b3(-1.5,6.7,-1.6,3.4,-.8,2.2);
+  B.stride2=PTV.b3(-1.5,6.7,-2.4,3.4,-.8,3.2);
+  B.cp=PTV.b3(-4.2,4.4,-2.2,3.1,-.6,2.8);
+  B.cat=PTV.b3(-5.8,.8,-1.2,3.1,-1.1,1.3);
+  S.box('all',{x:.4,y:.8,w:13,h:6});
+  MV.stars(S);
+  wireFX=PTV.ensureWire(S);
+  if(window.MatrixCode){codeFX=MatrixCode.stage(S,{mode:'env',amount:0,size:6.2,sky:.3})}
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  // 更新 8×8 小猫像素 RGB/BGR
+  const img=bgr?CAT_BGR:CAT_RGB,tc=new THREE.Color();
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=img[r][c];E.catMesh.setColorAt(r*8+c,tc.setRGB(p[0]/255,p[1]/255,p[2]/255));
+  }
+  E.catMesh.instanceColor.needsUpdate=true;
+  const sc=bgr?BGR_RES:RGB_RES;
+  E.catTitle.el.innerHTML=bgr?`<b style="color:#FDA4AF">OpenCV (BGR)</b> · 猫概率 ${(sc.prob*100).toFixed(1)}%（发蓝翻车！）`:`<b>Pillow (RGB)</b> · 猫概率 ${(sc.prob*100).toFixed(1)}%`;
+  E.catTitle.el.className='lb '+(bgr?'err':'ok');
+
+  // 更新 stride 视图壳
+  if(L1.is(0)||L1.is(1)||L1.is(2)||L1.is(3)||L1.is('viewBoom')){
+    const is28=opMode==='v28',isResh=opMode==='resh',isPerm=opMode==='perm'||opMode==='v44';
+    S.show('w28',is28,-1);S.show('w82',isPerm,-1);S.show('w44',isResh,-1);S.show('memCopy',isResh,-1);
+    if(is28)E.cage.setBox(2.6,1.55,.2,4.9,1.4,.85);
+    else if(isPerm)E.cage.setBox(2.6,1.55,.2,1.1,3.25,.85);
+    else E.cage.setBox(2.6,1.55,.2,2.35,2.35,.85);
+    E.cage.mesh.userData.wireColor=isPerm?'#F97316':'#00F2A9';
+    E.mem16.set(X16,{scale:16,hi:isPerm?[0,8]:[0,1],fmt:v=>String(v)});
+  }
+
+  // 更新浅拷贝 / 深拷贝
+  if(L1.is(4)||L1.is('shallowBug')){
+    const aArr=[mutated&&copyMode==='view'?111:0,1,2,3,4,5];
+    const bArr=[mutated?111:0,1,2,3,4,5];
+    E.cpWallA.set([aArr]);E.cpWallB.set([bArr.slice(0,3),bArr.slice(3,6)]);
+    E.cpMemA.set(aArr,{scale:12,hi:mutated&&copyMode==='view'?[0]:[],fmt:v=>String(v)});
+    E.cpMemB.set(bArr,{scale:12,hi:mutated&&copyMode==='copy'?[0]:[],fmt:v=>String(v)});
+    E.cpMemB.mesh.visible=copyMode==='copy';
+    E.cpMemB.lbs.forEach(l=>l.when=()=>copyMode==='copy');
+    E.cpMemB.idxs.forEach(l=>l.when=()=>copyMode==='copy');
+    E.cpTag.el.textContent=copyMode==='view'?(mutated?'浅拷贝共享内存：改 b[0,0] 顺带把 a[0] 也污染成了 111！':'浅拷贝 view()：a 与 b 指向同一块内存'):(mutated?'深拷贝隔离成功：b[0,0]=111，原张量 a[0] 仍为 0！':'深拷贝 copy()：已复制出第二块独立内存');
+    E.cpTag.el.className='lb '+(copyMode==='view'&&mutated?'err':'ok');
+  }
+}
+
+function ui(){
+  const info=opInfo(),sc=bgr?BGR_RES:RGB_RES;
+  $('#rStride').textContent=`${info.sh} / ${info.st}`;
+  $('#rContig').textContent=info.contig?'True（连续）':'False（不连续）';
+  $('#rMem').textContent=`${info.copies} 份 · ${bgr?'BGR':'RGB'}`;
+  $('#rProb').textContent=`${(sc.prob*100).toFixed(1)}%`;
+  $$('[data-op]').forEach(q=>q.classList.toggle('on',q.dataset.op===opMode));
+  $$('[data-cp]').forEach(q=>q.classList.toggle('on',q.dataset.cp===copyMode));
+  $('#bSwap').textContent=bgr?'切回 Pillow (RGB)':'切 OpenCV (BGR)';
+  $('#bSwap').classList.toggle('on',bgr);
+  const err=roErr?'ValueError: assignment destination is read-only（np.asarray(PIL) 为只读视图，改用 np.array(im)）':info.err;
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML=bgr
+    ?'<b style="color:#FDA4AF">暗雷一触发：</b>OpenCV 读入的 BGR 图像直接送进 RGB 模型，无任何报错但预测彻底反了！'
+    :opMode==='perm'
+    ?'<b>注意：</b>permute 后底层内存没动，stride 变成 (1, 8)，此时调用 view(4,4) 会报错。'
+    :'<b>提示：</b>切换视图操作、深浅拷贝与 RGB/BGR，观察底层内存块数和预测分数的变化。';
+}
+
+function inset(k,svg,txt){
+  txt.innerHTML='同一只小猫预测概率：<b style="color:#00F2A9">Pillow RGB 98.5%</b> vs <b style="color:#F97316">OpenCV BGR 2.0%</b>';
+  PTV.chart(svg,{x:[0,2],y:[0,105],l:34,xt:[[.5,'Pillow RGB'],[1.5,'OpenCV BGR']],yt:[0,50,100],grid:1,
+    bars:[{x0:.2,x1:.8,y:RGB_RES.prob*100,c:'#00F2A9'},{x0:1.2,x1:1.8,y:BGR_RES.prob*100,c:'#F97316'}]});
+}
+
+const OWN={
+  op:()=>`<div class="seg"><span>操作</span>${[['v28','view(2,8)'],['perm','permute'],['v44','view(4,4)'],['resh','reshape']].map(([k,s])=>`<button type="button" data-op="${k}" class="${opMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  cp:()=>`<div class="btns"><button type="button" class="pri" data-do="mut">写入 b[0,0] = 111</button><button type="button" data-do="cpToggle">切到${copyMode==='view'?'深拷贝 copy()':'浅拷贝 view()'}</button><button type="button" data-do="ro">试改 np.asarray(PIL)</button></div>`,
+  bgr:()=>`<div class="btns"><button type="button" class="pri" data-do="swap">${bgr?'修复：切回 Pillow (RGB)':'触发暗雷：切 OpenCV (BGR)'}</button></div>`
+};
+
+const L1=PTV.lesson({
+  n:1,steps:STEPS,exps:EXPS,
+  groups:['catHero','catPix','mem16','memCopy','w28','w82','w44','cage','cpPair'],
+  base:['catHero','catPix','mem16','cpPair'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[1],hi:['Storage','shape','stride','loader'],note:{0:'permute 只改 stride 不搬家；view/切片共享内存',1:'暗雷一：读图库 RGB vs BGR 必须统一'}}),
+  enter(s,{exp}){
+    roErr=false;
+    if(exp==='viewBoom'){opMode='v44'}
+    else if(exp==='shallowBug'){copyMode='view';mutated=true}
+    else if(exp==='bgrTrap'){bgr=true}
+    else if(L1.is(1)){opMode='v28'}
+    else if(L1.is(2)){opMode='perm'}
+    else if(L1.is(3)){opMode='resh'}
+    else if(L1.is(4)){copyMode='view';mutated=false}
+    else if(L1.is(5)){bgr=false}
+  },
+  after(s,{anim}){
+    if(wireFX)wireFX.to(s.look==='wire'?1:0,anim?.9:0);
+    if(codeFX)codeFX.to(0,0);
+  }
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.op){opMode=t.dataset.op;roErr=false;L1.refresh(true)}
+  else if(t.dataset.cp){copyMode=t.dataset.cp;roErr=false;L1.refresh(true)}
+  else if(t.id==='bMut'||t.dataset.do==='mut'){mutated=!mutated;roErr=false;L1.refresh(true)}
+  else if(t.id==='bSwap'||t.dataset.do==='swap'){bgr=!bgr;L1.refresh(true)}
+  else if(t.dataset.do==='cpToggle'){copyMode=copyMode==='view'?'copy':'view';roErr=false;L1.refresh(true)}
+  else if(t.dataset.do==='ro'){roErr=!roErr;L1.refresh(true)}
+});
+L1.start();
+}
+</script>
+</body>
+</html>

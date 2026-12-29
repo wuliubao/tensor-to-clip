@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第7层 训练仪表盘（TensorBoard、Visdom 与看图排错）</title>
+<meta name="description" content="训练跑了 500 轮怎么一眼看出是学好了、死背过拟合、还是早该停？3D 双屏对比 TensorBoard 离线日志与 Visdom 实时推送，亲手注入 4 种病症看曲线排错。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第7层：训练仪表盘（TensorBoard、Visdom 与看图排错）</h1>
+<p>靠终端刷屏的 <code>print(loss)</code> 根本看不出“训练降、验证升”的过拟合拐点。本页复现第 15 讲把 <code>LinearModel</code> 接入 <strong>TensorBoard</strong> 和 <strong>Visdom</strong> 的全过程，并搭建交互式故障诊断台，亲手从曲线和特征图揪出真 Bug。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="Train 与 Val 监控曲线"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>训练集 Loss（Train） · <i style="background:var(--neg)"></i>验证集 Loss（Val） · <i style="background:var(--acc)"></i>TensorBoard 平滑曲线 / 正常信号 · <i style="background:var(--gp)"></i>异常震荡或花屏警告</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前病症 / 模式</span><output id="rDiag">正常收敛</output></div>
+      <div><span>Train 末轮 Loss</span><output id="rTr">0.17</output></div>
+      <div class="big"><span>Val 末轮 Loss</span><output id="rVa">0.31</output></div>
+      <div><span>TB 平滑 / 图像格式</span><output id="rSm">EMA 0.6 · CHW</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="故障注入">
+        <span>故障注入</span>
+        <button type="button" data-dg="healthy" class="on">正常收敛</button>
+        <button type="button" data-dg="overfit">样本少死背（过拟合）</button>
+        <button type="button" data-dg="lr_high">学习率太大（震荡）</button>
+        <button type="button" data-dg="no_zero">忘了 zero_grad</button>
+      </div>
+      <label class="row"><span>TB 平滑度</span><input type="range" id="sSm" min="0" max="0.9" step="0.1" value="0.6"><output id="oSm">0.6</output></label>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="图像格式与盲测">
+        <span>工具与体检</span>
+        <button type="button" id="tFmt">dataformats='HWC'（试错）</button>
+        <button type="button" id="bBlind" class="pri">随机盲测一例</button>
+        <button type="button" id="bReveal">揭晓病因</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 15 讲 SummaryWriter（TensorBoard）与 Visdom 双线监控写法，曲线数值与 ref/layer7.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="TensorBoard 与 Visdom 监控 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>Visdom 后期压成平线现象（第 15 讲真实观察）</b>用第 14 讲 LinearModel 跑 500 轮：第 0 轮 Loss 195.4，第 50 轮掉到 12.9，第 499 轮掉到 2.59。Visdom 不自动对数缩放，后 450 轮只占纵轴 5.3%，看着像纹丝不动！</span><button type="button" data-try="visFlat">设好这个场景</button></li>
+    <li><span><b>故障盲测：只看曲线揪出病因</b>隐藏故障标签，根据 Train/Val 走势判断是「过拟合 / 学习率过大 / 忘清零梯度 / 正常」，再点「揭晓病因」直指 5 行心跳里写错的那一行。</span><button type="button" data-try="blindTest">设好这个场景</button></li>
+    <li><span><b>add_image 填错 dataformats 看花屏</b>把 (3, H, W) 的 CHW 图像误按 dataformats='HWC' 送进 TensorBoard，画面立刻条纹错位；改回 'CHW' 瞬间恢复清晰渐变图。</span><button type="button" data-try="badImg">设好这个场景</button></li>
+  </ol>
+  <p class="note">所有 500 轮 LinearModel 曲线和 4 组 40 轮 Train/Val 病历数据均由 ref/layer7.py（mulberry32 种子 99）精确生成。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>rank == 0 写日志</b><span>第8层上 4 卡跑 DDP 时，只允许主进程建 SummaryWriter，避免 4 份日志互相覆盖。</span></div>
+    <div><b>早停与存最佳权重</b><span>第12层 IMDB 情感分析盯着验证损失，只在 valid_loss 创历史新低时存 lstm.pt。</span></div>
+    <div><b>Seq2SeqTrainer 日志</b><span>第13层 HuggingFace 的 logging_dir='./logs' 底层默认就是自动写 TensorBoard 日志。</span></div>
+    <div><b>逐图 badcase 清单</b><span>第9层海报分类除了看曲线，还会把每张验证图打分落盘成 .txt 方便排查错例。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>PyTorch ≥ 1.8 不需要再装 tensorboardX</b>官方已经内置 from torch.utils.tensorboard import SummaryWriter，只需 pip install tensorboard 即可启动界面。</div>
+    <div><b>Visdom 必须先起服务再跑脚本</b>忘了先跑 python -m visdom.server（默认端口 8097），训练脚本里的 Visdom() 会直接连接失败；TensorBoard 则是先写文件、事后随时看。</div>
+    <div><b>别把 Loss 和 Accuracy 挤在 Visdom 同一纵轴</b>Loss 可能是 0~200、Acc 是 0~1（第 15 讲思考题提醒）：量纲差百倍时 Acc 会被压贴在 0 轴上，应分窗口或双轴画。</div>
+    <div><b>训练结束记得 writer.close()</b>SummaryWriter 会缓存一部分事件在内存里批量落盘，程序异常退出或没调 close() 可能丢掉最后几步的曲线。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 与 ref/layer7.py 逐位一致的 500 轮与 4 病症数据 ---------- */
+function gen500(){
+  const r=NV.rng(42),ri=(a,b)=>a+Math.floor(r()*(b-a+1));
+  const xs=[...Array(30)].map(()=>ri(-10,10)),ys=xs.map(x=>2*x+3+ri(0,2));
+  let w=-.4,b=.3,vw=0,vb=0;const out=[];
+  for(let ep=0;ep<500;ep++){
+    let l=0,gw=0,gb=0;for(let i=0;i<30;i++){const e=w*xs[i]+b-ys[i];l+=e*e;gw+=2*e*xs[i];gb+=2*e}
+    out.push(l/30);vw=.9*vw+(gw/30+.01*w);vb=.9*vb+(gb/30+.01*b);w-=1e-4*vw;b-=1e-4*vb;
+  }
+  return out;
+}
+function ema(arr,w){let l=arr[0];return arr.map(v=>(l=l*w+(1-w)*v))}
+function gen4Diag(){
+  const r=NV.rng(99),N=40,out={};
+  const mk=f=>{const tr=[],va=[];for(let t=0;t<N;t++){const [a,b]=f(t);tr.push(a);va.push(b)}return {train:tr,val:va}};
+  out.healthy=mk(t=>[2.4*Math.exp(-t/9)+.14+.03*NV.gauss(r),2.5*Math.exp(-t/10)+.19+.04*NV.gauss(r)]);
+  out.overfit=mk(t=>[2.3*Math.exp(-t/6)+.02+.015*NV.gauss(r),2.4*Math.exp(-t/7)+.35+Math.max(0,(t-12)*.065)+.04*NV.gauss(r)]);
+  out.lr_high=mk(t=>[Math.min(6,1.5+.11*t+Math.abs(1.4*Math.sin(t*1.9))+.2*Math.abs(NV.gauss(r))),Math.min(6,1.7+.12*t+Math.abs(1.5*Math.cos(t*1.7))+.2*Math.abs(NV.gauss(r)))]);
+  out.no_zero=mk(t=>{const w=1.9*Math.abs(Math.sin(t*.55))+.55;return [w+.08*NV.gauss(r),w+.16+.09*NV.gauss(r)]});
+  return out;
+}
+const L500=gen500(),DIAG=gen4Diag();
+const DIAG_INFO={
+  healthy:{name:'正常收敛',tip:'Train 和 Val 同步稳步下降且贴近，可以正常继续或微调。'},
+  overfit:{name:'过拟合（样本少死背）',tip:'Train 逼近 0，但 Val 第 12 轮后掉头暴涨 → 加数据增强、Dropout、weight_decay 或早停！'},
+  lr_high:{name:'学习率太大（震荡发散）',tip:'Loss 不降反升剧烈跳动 → 把 lr 缩小 10 倍，或加 warmup！'},
+  no_zero:{name:'忘了 optimizer.zero_grad()',tip:'梯度累加产生周期性大起大落波浪 → 在 loss.backward() 前补上 optimizer.zero_grad()！'}
+};
+
+/* ---------- 状态 ---------- */
+let dg='healthy',smooth=.6,badFmt=false,blind=false,revealed=false;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['dualRig','curve3d'],code:['tb0','vis0'],inset:'diag',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'左台是 TensorBoard（离线写 runs/ 事件文件，支持平滑与缩放）；右台是 Visdom（先起 8097 服务，实时推送点）。中央是 20 步立体 Train / Val 柱列，随时注入 4 种病症就能看曲线立刻现形。',
+ f:()=>['\\text{EMA}_t = \\alpha\\,\\text{EMA}_{t-1} + (1-\\alpha)\\,L_t',{say:`当前病症：<b>${blind&&!revealed?'盲测隐藏中…':DIAG_INFO[dg].name}</b>`}],
+ fw:'第 8 层跑多卡训练时，记住只有主进程 rank==0 才能写 TensorBoard 日志。'},
+
+{t:'TensorBoard：离线日志 + 平滑 + 多次实验叠加',on:['dualRig','curve3d'],code:['tb0','tb1'],own:'sm',inset:'diag',
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.24,1)),
+ d:'PyTorch ≥ 1.8 直接 from torch.utils.tensorboard import SummaryWriter。训练循环里调用 writer.add_scalar("Loss/train", loss.item(), step) 把数存进 runs/，随时开 tensorboard --logdir=runs 就能看平滑曲线、计算图与权重直方图。',
+ f:()=>[`\\text{平滑系数 } \\alpha = ${live(smooth,1)}`,{say:'拖动「TB 平滑度」，观察左上角噪声毛刺如何被压平'}],
+ fw:'TensorBoard 写文件零网络依赖，离线服务器上跑完拖回本地一样能分析。'},
+
+{t:'Visdom vs TensorBoard：500 轮后期为什么被压平？',on:['dualRig','vis500'],code:['vis0','vis1'],inset:'c500',
+ cam:()=>PTV.fit(S,[B.v500],PTV.dir(.04,.24,1)),
+ d:'把第 14 讲 LinearModel 跑 500 轮同时喂给两个工具：第 0 轮 MSE 是 195.4，第 50 轮就跌到 12.9，第 499 轮跌到 2.59。Visdom 不自动切对数轴，整根纵轴被 195.4 撑满——后面 450 轮只占画面 5.3% 高度，肉眼看着像早就停住了！',
+ f:()=>[`L_0 = 195.42 \\to L_{50} = 12.86 \\to L_{499} = 2.59`,{say:'后 450 轮只占 Visdom 线性纵轴的 <b>5.26%</b>（TensorBoard 开对数轴就能看清仍在微调）'}],
+ fw:'看曲线别被纵轴量程骗了，初期极大值会掩盖后期的持续下降。'},
+
+{t:'四大训练病症：看曲线 3 秒排错',on:['curve3d'],code:['tb1'],own:'dg',inset:'diag',
+ cam:()=>PTV.fit(S,[B.c3],PTV.dir(.04,.24,1)),
+ d:'在下方依次切换四种病症：① 正常收敛（双线贴着往下走）；② 过拟合（蓝线贴地、橙线 12 轮后上翘）；③ 学习率太大（剧烈锯齿飙升）；④ 忘了 zero_grad()（规律大波浪震荡）。点「随机盲测一例」考考自己！',
+ f:()=>[{say:blind&&!revealed?'<b>盲测模式：</b>仔细观察 3D 柱列与左上角双线走势，猜出病因后点「揭晓病因」':`<b>诊断结论：</b>${DIAG_INFO[dg].tip}`}],
+ fw:'定位到病因，直接回到第 4 层的 5 行心跳里精准改对应的那一行。'},
+
+{t:'视觉体检：add_image 的 CHW 与 HWC 格式坑',on:['imgWall'],code:['img0','img1'],own:'img',
+ cam:()=>PTV.fit(S,[B.img],PTV.dir(.04,.22,1)),
+ d:'除了标量曲线，第 15 讲还演示了 writer.add_image("Image", img, dataformats="CHW") 把输入批次或特征图直接画进面板。PyTorch 张量默认是 CHW，如果把 NumPy (H, W, 3) 忘了改 dataformats="HWC"（或反过来），画面立刻错位花屏！',
+ f:()=>[{say:badFmt?'<b style="color:#FDA4AF">格式错位：</b>把 CHW 数据硬按 HWC 读，色块条纹完全错乱！':'<b>格式对齐：</b>dataformats="CHW" 与 PyTorch 张量严丝合缝，渐变清晰'}],
+ fw:'下一层我们把单卡训练升级到 4 张 GPU，用多卡通信与显存监控仪表盘把速度提起来！'}
+];
+
+const EXPS={
+visFlat:{t:'Visdom 500 轮后期压扁现象',no:1,step:2,on:['dualRig','vis500'],code:['vis0','vis1'],inset:'c500',
+ cam:()=>PTV.fit(S,[B.v500],PTV.dir(.04,.24,1)),
+ d:'左上角展示第 15 讲 LinearModel 500 轮真实损失曲线：第 0→50 轮暴跌 182.6，第 50→499 轮又压掉了 10.3（绝对降幅很大），但在线性纵轴上只剩底部细细一条扁线。',
+ f:()=>[{say:'记住：<b>Visdom 看实时，TensorBoard 看细粒度与多实验对比</b>'}],
+ fw:'实际工程里常用 TensorBoard 或 Weights & Biases 记录完整实验历史。'},
+
+blindTest:{t:'训练病症盲测诊断',no:2,step:3,on:['curve3d'],code:['tb1'],own:'dg',inset:'diag',
+ cam:()=>PTV.fit(S,[B.c3],PTV.dir(.04,.24,1)),
+ d:'已随机注入一种故障并遮住了名称！看清蓝柱（Train）与橙柱（Val）的相对走向：都在飙升？一降一升？还是波浪反弹？心里有答案后点「揭晓病因」。',
+ f:()=>[{say:revealed?`<b>答案：${DIAG_INFO[dg].name}</b> — ${DIAG_INFO[dg].tip}`:'<b>盲测进行中：</b>观察双曲线走势，点「揭晓病因」核对'}],
+ fw:'养成每跑新实验必同时记录 Loss/train 与 Loss/val 的习惯。'},
+
+badImg:{t:'add_image 填错 dataformats 看花屏',no:3,step:4,on:['imgWall'],code:['img0','img1'],own:'img',
+ cam:()=>PTV.fit(S,[B.img],PTV.dir(.04,.22,1)),
+ d:'已故意把 CHW 图像设成 dataformats="HWC"，3D 特征图墙立刻扭曲成杂乱条纹！点一下切回正确格式 "CHW"，瞬间恢复平滑的二维色彩梯度。',
+ f:()=>[{say:`当前设置：<b>dataformats='${badFmt?'HWC（错位！）':'CHW（正确）'}'</b>`}],
+ fw:'第 10 层图像分割监控预测掩码时，同样要严格对齐 CHW / HW 格式。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  if(L7.is(2)||L7.is('visFlat')){
+    add('vis0','from visdom import Visdom  # 先终端运行: python -m visdom.server');
+    add('vis0','viz = Visdom(port=8097)');
+    add('vis1','viz.line([0.], [0.], win="train_loss", opts=dict(title="train loss"))');
+    add('vis1','for step in range(500): viz.line([loss], [step], win="train_loss", update="append")','# ep0=195.4 → ep50=12.9 → ep499=2.59',1);
+    return L;
+  }
+  if(L7.is(4)||L7.is('badImg')){
+    add('img0','from torch.utils.tensorboard import SummaryWriter');
+    add('img0','img = np.zeros((3, 100, 100))  # CHW 格式渐变图（第15讲原例）');
+    add('img1',`writer.add_image("Grad/img", img, 0, dataformats="${badFmt?'HWC':'CHW'}")`,badFmt?'# 格式填错 → 条纹花屏！':'# 格式正确 → 清晰平滑',1);
+    return L;
+  }
+  add('tb0','from torch.utils.tensorboard import SummaryWriter');
+  add('tb0','writer = SummaryWriter(log_dir="runs/exp1")  # 启动: tensorboard --logdir=runs');
+  add('tb1','writer.add_scalar("Loss/train", train_loss, epoch)',`# 末轮 → ${fmt(DIAG[dg].train[39],2)}`,1);
+  add('tb1','writer.add_scalar("Loss/val", val_loss, epoch)',`# 末轮 → ${fmt(DIAG[dg].val[39],2)}`,1);
+  add('vis0','# Visdom 双线同屏（第15讲思考题）: viz.line([[loss, acc]], [step], win="tr", update="append")');
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:600});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) 左右双监控台（TensorBoard vs Visdom）
+  MV.island(S,{group:'dualRig',x:-4.4,y:-.8,z:0,w:2.2,d:2.2});
+  S.label('<b>TensorBoard :6006</b><br><span>离线读 runs/ · 可平滑</span>',[-4.4,1.3,0],{group:'dualRig',cls:'ok'});
+  MV.island(S,{group:'dualRig',x:4.4,y:-.8,z:0,w:2.2,d:2.2});
+  S.label('<b>Visdom :8097</b><br><span>先起服务 · 实时推点</span>',[4.4,1.3,0],{group:'dualRig',cls:'ac'});
+
+  // 2) 中央 20 步 Train(蓝) / Val(橙) 3D 柱列
+  MV.island(S,{group:'curve3d',x:0,y:-.8,z:0,w:6.4,d:2.4});
+  E.trBars=[];E.vaBars=[];
+  for(let i=0;i<20;i++){
+    const px=-2.85+i*.3;
+    E.trBars.push(MV.pillar(S,{group:'curve3d',at:[px,-.8,.42],size:.18,scale:4,maxH:2.4,kind:'sign',value:1}));
+    E.vaBars.push(MV.pillar(S,{group:'curve3d',at:[px,-.8,-.42],size:.18,scale:4,maxH:2.4,kind:'sign',value:-1}));
+  }
+  S.label('前排蓝：Train Loss · 后排橙：Val Loss',[0,-1.25,1.25],{group:'curve3d',cls:'sm'});
+
+  // 3) 500 轮压扁演示（10 根关键采样柱）
+  MV.island(S,{group:'vis500',x:0,y:-.8,z:0,w:6.4,d:2.0});
+  const pts=[0,5,15,30,50,100,200,300,400,499];
+  pts.forEach((ep,i)=>{
+    MV.pillar(S,{group:'vis500',at:[-2.7+i*.6,-.8,0],size:.36,scale:200,maxH:2.7,kind:'sign',value:L500[ep]});
+    S.label(`e${ep}`,[-2.7+i*.6,-1.2,.45],{group:'vis500',cls:'sm'});
+  });
+  S.label('后 450 轮全被第 0 轮 195.4 压扁在底部 5.3%！',[0,2.25,0],{group:'vis500',cls:'err'});
+
+  // 4) add_image 8×8 渐变图墙
+  E.imgW=NV.wall(S,{id:'imgWall',x:0,y:1.2,rows:8,cols:8,cell:.42,scale:1.2,label:'add_image 渐变样本',sub:'CHW 正确 vs HWC 花屏'});
+
+  B.all=PTV.b3(-5.8,5.8,-1.3,2.5,-1.2,1.5);
+  B.c3=PTV.b3(-3.4,3.4,-1.3,2.5,-1.2,1.4);
+  B.v500=PTV.b3(-5.8,5.8,-1.3,2.6,-1.2,1.4);
+  B.img=PTV.b3(-2.4,2.4,-.6,3.1,-.5,.7);
+  S.box('all',{x:0,y:.8,w:12,h:5.5});
+  MV.stars(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  const d=DIAG[dg],trS=ema(d.train,smooth),vaS=ema(d.val,smooth);
+  for(let i=0;i<20;i++){
+    const idx=i*2;
+    E.trBars[i].set(trS[idx]);
+    E.vaBars[i].set(-vaS[idx]);
+  }
+  // 8×8 图像墙
+  const mat=[...Array(8)].map((_,r)=>[...Array(8)].map((_,c)=>{
+    if(!badFmt)return (r+c)/14*1.2-.1;
+    // 错把 CHW 当 HWC 产生高频错位条纹
+    return ((r*8+c)%3===0?1.1:(r*8+c)%3===1?-1.0:0.1);
+  }));
+  E.imgW.set(mat);
+  if(E.imgW.title)E.imgW.title.el.innerHTML=badFmt?'<b style="color:#FDA4AF">dataformats="HWC" 错位花屏！</b>':'<b>dataformats="CHW" 清晰平滑</b>';
+}
+
+function ui(){
+  const d=DIAG[dg];
+  $('#rDiag').textContent=blind&&!revealed?'盲测中（请判断）':DIAG_INFO[dg].name;
+  $('#rTr').textContent=fmt(d.train[39],2);
+  $('#rVa').textContent=fmt(d.val[39],2);
+  $('#rSm').textContent=`EMA ${fmt(smooth,1)} · ${badFmt?'HWC(错)':'CHW'}`;
+  $('#sSm').value=smooth;$('#oSm').textContent=fmt(smooth,1);
+  $$('[data-dg]').forEach(q=>q.classList.toggle('on',!blind&&q.dataset.dg===dg));
+  $('#tFmt').classList.toggle('on',badFmt);
+  $('#bReveal').disabled=!blind||revealed;
+  const err=badFmt?'视觉异常：CHW 张量按 HWC 解析导致 RGB 通道交错撕裂！':'';
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML=blind&&!revealed?'<b>盲测：</b>观察蓝（Train）与橙（Val）两曲线，心里判断后点「揭晓病因」。':`<b>诊断说明：</b>${DIAG_INFO[dg].tip}`;
+}
+
+function inset(k,svg,txt){
+  if(k==='c500'){
+    txt.innerHTML='LinearModel 500 轮：前 50 轮骤降，后 450 轮压扁在底部 <b style="color:#F97316">5.3%</b>';
+    const pts=[];for(let i=0;i<500;i+=5)pts.push([i,L500[i]]);pts.push([499,L500[499]]);
+    PTV.chart(svg,{x:[0,500],y:[0,205],l:34,xt:[0,50,250,500],yt:[0,50,100,200],grid:1,lines:[{p:pts,c:'#00F2A9',w:2}]});
+  }else{
+    const d=DIAG[dg],trS=ema(d.train,smooth),vaS=ema(d.val,smooth);
+    const mx=Math.max(3,...d.train,...d.val);
+    txt.innerHTML=`<b style="color:#38BDF8">Train</b> vs <b style="color:#F97316">Val</b>（EMA=${fmt(smooth,1)}）`;
+    PTV.chart(svg,{x:[0,39],y:[0,mx*1.05],l:30,xt:[0,10,20,30,39],yt:[0,+(mx/2).toFixed(1),+mx.toFixed(1)],grid:1,
+      lines:[
+        {p:d.train.map((v,i)=>[i,v]),c:'#38BDF8',w:1,o:.28},
+        {p:trS.map((v,i)=>[i,v]),c:'#38BDF8',w:2},
+        {p:d.val.map((v,i)=>[i,v]),c:'#F97316',w:1,o:.28},
+        {p:vaS.map((v,i)=>[i,v]),c:'#F97316',w:2}
+      ]});
+  }
+}
+
+const OWN={
+  sm:()=>`<label class="row"><span>平滑度</span><input type="range" id="sSm2" min="0" max="0.9" step="0.1" value="${smooth}"><output>${fmt(smooth,1)}</output></label>`,
+  dg:()=>`<div class="seg"><span>病症</span>${[['healthy','正常'],['overfit','过拟合'],['lr_high','lr太大'],['no_zero','忘清零']].map(([k,s])=>`<button type="button" data-dg="${k}" class="${!blind&&dg===k?'on':''}">${s}</button>`).join('')}</div>`,
+  img:()=>`<div class="btns"><button type="button" class="pri" data-do="fmt">${badFmt?'修回 CHW 清晰图':'改 HWC 看花屏'}</button></div>`
+};
+
+const L7=PTV.lesson({
+  n:7,steps:STEPS,exps:EXPS,
+  groups:['dualRig','curve3d','vis500','imgWall'],base:['dualRig','curve3d','vis500','imgWall'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[3,4],hi:['criterion','zero_grad()'],note:{3:'add_scalar 盯住 Train/Val 双曲线',4:'曲线周期反弹多半是忘清零或 lr 太大'}}),
+  enter(s,{exp}){
+    badFmt=false;blind=false;revealed=false;
+    if(exp==='blindTest'){const keys=['overfit','lr_high','no_zero'];dg=keys[Math.floor(Math.random()*keys.length)];blind=true}
+    else if(exp==='badImg'){badFmt=true}
+    else if(L7.is(3)){dg='overfit'}
+  }
+});
+
+$('#sSm').addEventListener('input',e=>{smooth=+e.target.value;L7.refresh(true)});
+document.addEventListener('input',e=>{if(e.target.id==='sSm2'){smooth=+e.target.value;L7.refresh(true)}});
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.dg){dg=t.dataset.dg;blind=false;revealed=false;L7.refresh(true)}
+  else if(t.id==='tFmt'||t.dataset.do==='fmt'){badFmt=!badFmt;L7.refresh(true)}
+  else if(t.id==='bBlind'){const keys=['healthy','overfit','lr_high','no_zero'];dg=keys[Math.floor(Math.random()*keys.length)];blind=true;revealed=false;L7.refresh(true)}
+  else if(t.id==='bReveal'){revealed=true;L7.refresh(true)}
+});
+L7.start();
+}
+</script>
+</body>
+</html>

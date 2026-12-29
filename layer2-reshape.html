@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第2层 张量变形记（拼接、切分与挑数）</title>
+<meta name="description" content="多张图怎么叠成一批、32 通道怎么拆、按条件怎么挑数？用 3D 张量积木演示 unsqueeze/squeeze、cat vs stack、chunk 向上取整 vs split、unbind、index_select、masked_select 与 argsort。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第2层：张量变形记（拼接、切分与挑数）</h1>
+<p>实际写模型时，八成报错都是形状对不上：差一个 batch 维、把 <code>cat</code> 写成 <code>stack</code>、误以为 <code>chunk(10, 3)</code> 是 3+3+4。这一页把第 03、05 讲高频变形算子全摆到 3D 积木台上一次演透。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="分块长度与 Top-3 概率图"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:var(--pos)"></i>张量 A / 正数 · <i style="background:var(--neg)"></i>张量 B · <i style="background:#5FE3FF"></i>线框：切刀与新维外壳 · <i style="background:var(--acc)"></i>选中或漏出的元素</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>当前操作</span><output id="rOp">torch.cat</output></div>
+      <div><span>输入形状</span><output id="rIn">(3,3) + (3,3)</output></div>
+      <div class="big"><span>输出形状 / 分块</span><output id="rOut">(6, 3)</output></div>
+      <div><span>维度是否增加</span><output id="rDim">不变 (2D)</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="连接方式与维度">
+        <span>拼接 / 堆叠</span>
+        <button type="button" data-cs="cat0" class="on">cat(dim=0)</button>
+        <button type="button" data-cs="cat1">cat(dim=1)</button>
+        <button type="button" data-cs="st0">stack(dim=0)</button>
+        <button type="button" data-cs="st1">stack(dim=1)</button>
+      </div>
+      <div class="seg" role="group" aria-label="切分参数">
+        <span>切分实验</span>
+        <button type="button" data-ck="10_3" class="on">chunk(10, 3)</button>
+        <button type="button" data-ck="17_4">chunk(17, 4)</button>
+        <button type="button" data-ck="3_5">chunk(3, 5)</button>
+        <button type="button" data-ck="sp_3">split(4, 3)</button>
+        <button type="button" data-ck="sp_23">split(5, [2,3])</button>
+      </div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="挑数与评估">
+        <span>挑数 / 评估</span>
+        <button type="button" data-pk="idx0" class="on">index_select 行[1,3]</button>
+        <button type="button" data-pk="idx1">index_select 列[0,3]</button>
+        <button type="button" data-pk="mask">masked_select 思考题</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 03、05 讲全部张量变形算例与思考题，数值与 ref/layer2.py 逐位一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="Tensor 拼接切分与索引 PyTorch 代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>chunk(10, 3) 猜长度（第 05 讲易错点）</b>很多人以为 10 分 3 份是 (3, 3, 4)，其实 PyTorch 按向上取整 ceil(10/3)=4 切，结果是 (4, 4, 2)！再试 chunk(17, 4) → (5, 5, 5, 2) 和 chunk(3, 5) → (1, 1, 1)。</span><button type="button" data-try="chunkTrap">设好这个场景</button></li>
+    <li><span><b>漏写 unsqueeze / np.newaxis 拼图崩溃（第 03 讲原错）</b>把切出的红通道 (116, 318) 直接和 (116, 318, 1) 沿 axis=2 拼接，立刻报 AxisError！补一轴变成 (116, 318, 1) 马上拼通。</span><button type="button" data-try="unsqFix">设好这个场景</button></li>
+    <li><span><b>第 05 讲思考题：布尔漏板挑出 [4, 3, 9, 4]</b>在 3×3 矩阵 [[4,5,7],[3,9,8],[2,3,4]] 上盖上布尔掩码，只把 True 的 4 格漏进下方一维槽（新版 PyTorch 用 torch.bool 替代旧 ByteTensor）。</span><button type="button" data-try="hw5Mask">设好这个场景</button></li>
+  </ol>
+  <p class="note">本页所有分块长度、索引切片与 Top-3 排序结果均与 ref/layer2.py 逐位对齐。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>unsqueeze(0)</b><span>第6层把单张 2D 图补成 4D (1, 1, 4, 4) 喂进 Conv2d，立刻修好 2D/4D 维度报错。</span></div>
+    <div><b>torch.stack</b><span>第5层 DataLoader 底层就是用 stack 把多张 (C, H, W) 样本摞成 (B, C, H, W) 一批。</span></div>
+    <div><b>torch.cat(..., dim=1)</b><span>第10层 UNet 把编码器浅层轮廓和解码器上采样沿通道维拼在一起，让猫边缘变锐利。</span></div>
+    <div><b>布尔掩码赋值</b><span>第13层微调 BART 时一句 labels[labels == pad_id] = -100，屏蔽所有填充格的损失。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>分不清 cat 和 stack</b>口诀：cat 像把两列火车挂成一列长车（总维数不变），stack 像把两张纸摞成一沓（凭空多长出一个新维度）。</div>
+    <div><b>chunk 按“份数（向上取整）”，split 按“每份多大”</b>10 个数 chunk(3) 先算 ceil(10/3)=4 → (4, 4, 2)；split(3) 每份切 3 个 → (3, 3, 3, 1)，两者差得很远。</div>
+    <div><b>squeeze(dim) 对长度不为 1 的轴无效</b>比如 (2, 3) 调 squeeze(1) 不会报错，但形状原样不动；只有长度为 1 的轴才会被挤掉。</div>
+    <div><b>index_select 的 index 必须是 Tensor</b>直接传 Python 列表 [1, 3] 会报 TypeError，必须包一层 torch.tensor([1, 3])（且是 int64）。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 精确计算（与 ref/layer2.py 逐位一致） ---------- */
+const A3=[[1,1,1],[1,1,1],[1,1,1]],B3=[[-2,-2,-2],[-2,-2,-2],[-2,-2,-2]];
+const A4=[1,2,3,4],B4=[-5,-6,-7,-8];
+const M44=[0,1,2,3].map(r=>[0,1,2,3].map(c=>r*4+c));
+const HW5=[[4,5,7],[3,9,8],[2,3,4]];
+const HW5_M=[[1,0,0],[1,1,0],[0,0,1]];
+const HW5_OUT=[4,3,9,4];
+const PROBS=[0.075,0.15,0.075,0.15,0.0,0.05,0.05,0.2,0.25];
+const TOP3=[8,7,1];
+
+function chunkLens(n,k){const s=Math.ceil(n/k),o=[];for(let p=0;p<n;p+=s)o.push(Math.min(s,n-p));return o}
+const CHUNK_SPECS={
+  '10_3':{label:'chunk(10, 3)',n:10,lens:chunkLens(10,3),desc:'ceil(10/3)=4 → (4, 4, 2)'},
+  '17_4':{label:'chunk(17, 4)',n:17,lens:chunkLens(17,4),desc:'ceil(17/4)=5 → (5, 5, 5, 2)'},
+  '3_5':{label:'chunk(3, 5)',n:3,lens:chunkLens(3,5),desc:'份数超长度 → 只得 3 块 (1, 1, 1)'},
+  'sp_3':{label:'split(4, 3)',n:4,lens:[3,1],desc:'每块最多 3 → (3, 1)'},
+  'sp_23':{label:'split(5, [2,3])',n:5,lens:[2,3],desc:'按清单精确切 → (2, 3)'}
+};
+
+/* ---------- 状态 ---------- */
+let csMode='cat0',ckMode='10_3',pkMode='idx0',unsqFixed=true;
+let S=null;const E={},B={};
+
+const STEPS=[
+{t:'全程总览',on:['catIn','catOut0'],code:['cat0','st0'],
+ cam:()=>PTV.fit(S,[B.cs],PTV.dir(.05,.25,1)),
+ d:'张量变形三大件：增减维度（unsqueeze/squeeze）、拼接堆叠（cat/stack）、切分与挑数（chunk/split/masked_select）。这一页把第 03、05 讲全部高频变形算子放到 3D 台面上对比清楚。',
+ f:()=>['\\text{cat}:\\ (3,3)+(3,3)\\to(6,3)\\quad|\\quad\\text{stack}:\\ (4,)+(4,)\\to(2,4)',{say:'记住分界线：<b>cat 维数不变，stack 凭空长出一维</b>'}],
+ fw:'掌握这套变形积木，后面写 DataLoader 拼 batch、UNet 跳跃拼接、文本批次对齐都能信手拈来。'},
+
+{t:'unsqueeze 与 squeeze：给维数加“1”或挤掉“1”',on:['unsqBox'],code:['uq0','uq1'],own:'unsq',
+ cam:()=>PTV.fit(S,[B.uq],PTV.dir(.05,.24,1)),
+ d:'第 03 讲里，把红通道 (116, 318) 和零矩阵 (116, 318, 1) 沿 axis=2 拼接会直接报 AxisError——因为左边只有 2 维！用 unsqueeze(-1)（NumPy 里叫 np.newaxis）套一层厚度为 1 的线框变成 (116, 318, 1) 马上拼通。反过来，squeeze(1) 能把 (2, 1, 3) 挤回 (2, 3)。',
+ f:()=>unsqFixed
+   ?['(116, 318) \\xrightarrow{\\text{unsqueeze}(-1)} (116, 318, 1) \\xrightarrow{\\text{cat}} (116, 318, 3)',{say:'底层数据一个没动，只是在 shape 里插了一个 1'}]
+   :['(116, 318) + (116, 318, 1) \\xrightarrow{\\text{axis}=2} \\textcolor{#F43F5E}{\\text{AxisError!}}',{say:'点「补上 unsqueeze(-1)」立刻修复维度不匹配'}],
+ fw:'第 6 层把单张 4×4 灰度图喂进 Conv2d 报 4D 错，也是靠两次 unsqueeze(0) 救场。'},
+
+{t:'cat vs stack：挂长车厢 vs 摞成一沓',on:()=>['catIn',csMode==='cat0'?'catOut0':csMode==='cat1'?'catOut1':csMode==='st0'?'stOut0':'stOut1'],code:['cat0','cat1','st0','st1'],own:'cs',
+ cam:()=>PTV.fit(S,[B.cs],PTV.dir(.05,.25,1)),
+ d:'蓝色张量 A 和橙色张量 B 摆在左边。torch.cat((A,B), dim=0) 沿行方向接成 (6, 3)，dim=1 沿列接成 (3, 6)，始终是 2D；torch.stack((a,b), dim=0) 把两条 1D 向量 (4,) 摞成 2D 的 (2, 4)，dim=1 并排立成 (4, 2)——凭空多出一维！',
+ f:()=>csMode==='cat0'?['\\text{cat}((3,3),(3,3),\\text{dim}=0)\\to(6,3)']
+   :csMode==='cat1'?['\\text{cat}((3,3),(3,3),\\text{dim}=1)\\to(3,6)']
+   :csMode==='st0'?['\\text{stack}((4,),(4,),\\text{dim}=0)\\to(2,4)\\quad(\\text{1D}\\to\\text{2D})']
+   :['\\text{stack}((4,),(4,),\\text{dim}=1)\\to(4,2)\\quad(\\text{1D}\\to\\text{2D})'],
+ fw:'DataLoader 把 batch_size 张图叠成一批用的是 stack；UNet 把特征图通道拼宽用的是 cat(..., dim=1)。'},
+
+{t:'chunk vs split：向上取整分份 vs 按指定长度切',on:['ckBox'],code:['ck0','ck1','sp0'],own:'ck',inset:'ck',
+ cam:()=>PTV.fit(S,[B.ck],PTV.dir(.04,.24,1)),
+ d:'把 10 格长条切成 3 份，PyTorch 的 torch.chunk(x, 3) 先向上取整 ceil(10/3)=4，前两份各拿 4 格，最后一份拿剩下的 2 格 → (4, 4, 2)！想要严格按每份长度切，或者按 [2, 3] 不等长清单切，就要用 torch.split。',
+ f:()=>{const sp=CHUNK_SPECS[ckMode];return [`\\text{${sp.label}} \\implies (${sp.lens.join(',\\ ')})`,{say:`切法规律：<b>${sp.desc}</b>`}]},
+ fw:'多头注意力把 64 通道拆成 4 个 16 通道头时，常用 chunk(4, dim=-1)。'},
+
+{t:'index_select 与 masked_select：按号挑与布尔漏板',on:()=>['pkIn',pkMode==='idx0'?'pkOutR':pkMode==='idx1'?'pkOutC':'pkOutM'],code:['pk0','pk1','pk2'],own:'pk',
+ cam:()=>PTV.fit(S,[B.pk],PTV.dir(.05,.24,1)),
+ d:'index_select 按指定编号张量抽整行或整列（如抽第 1、3 行得 (2, 4)）；masked_select 则把一张布尔漏板盖在张量上，只把为 True 的格子漏出来压成一维张量——还原第 05 讲思考题 [[4,5,7],[3,9,8],[2,3,4]] 精准抽出 [4, 3, 9, 4]！',
+ f:()=>pkMode==='mask'
+   ?['\\text{masked\\_select}(A,\\ \\text{bool\\_mask}) = [4,\\ 3,\\ 9,\\ 4]',{say:'注意：新版 PyTorch 掩码必须用 <b>dtype=torch.bool</b>'}]
+   :pkMode==='idx0'
+   ?['\\text{index\\_select}(M_{4\\times 4},\\ \\text{dim}=0,\\ [1,3]) \\to (2, 4)',{eq:'[[ 4,  5,  6,  7],\n [12, 13, 14, 15]]'}]
+   :['\\text{index\\_select}(M_{4\\times 4},\\ \\text{dim}=1,\\ [0,3]) \\to (4, 2)',{eq:'[[0, 3], [4, 7], [8, 11], [12, 15]]'}],
+ fw:'第 13 层微调 BART 时，布尔掩码 labels[labels == pad_id] = -100 直接复用这一招。'},
+
+{t:'评估收尾：argmax 与 argsort 取 Top-3（第 03 讲）',on:['topBox'],code:['ev0','ev1'],inset:'top3',
+ cam:()=>PTV.fit(S,[B.top],PTV.dir(.04,.24,1)),
+ d:'模型吐出一排 9 个类别的概率 probs，怎么一行拿出前三名？第 03 讲的技巧：np.argsort(-probs)[:3] 先取负号让大的排前面，再截前 3 个索引 → [8, 7, 1]（对应概率 0.25、0.20、0.15）。第 03 讲思考题的像素分割图也是同理，一行 np.argmax(scores, axis=2) 瞬间出掩码！',
+ f:()=>['\\text{argsort}(-\\text{probs})[:3] = [\\textcolor{#00F2A9}{8,\\ 7,\\ 1}]',{say:'第 8 类 (25%)、第 7 类 (20%)、第 1 类 (15%) 绿柱高亮'}],
+ fw:'第 9 层图像分类与第 12 层情感分析，最后一行的预测解码都靠 argmax / argsort。'}
+];
+
+const EXPS={
+chunkTrap:{t:'chunk(10, 3) 为什么不是 3+3+4？',no:1,step:3,on:['ckBox'],code:['ck0','ck1','sp0'],own:'ck',inset:'ck',
+ cam:()=>PTV.fit(S,[B.ck],PTV.dir(.04,.24,1)),
+ d:'PyTorch 的 chunk 先算步长 step = ceil(len / chunks)，按固定步长一刀刀往下切，最后一块捡剩下的余数。所以 10 分 3 份是 (4, 4, 2)，17 分 4 份是 (5, 5, 5, 2)，3 分 5 份反而只得到 3 块 (1, 1, 1)！',
+ f:()=>{const sp=CHUNK_SPECS[ckMode];return [`\\lceil ${sp.n} / ${ckMode.split('_')[1]||'k'} \\rceil \\implies (${sp.lens.join(',\\ ')})`]},
+ fw:'需要精确指定每段宽度时，务必改用 torch.split(x, [2, 3])。'},
+
+unsqFix:{t:'漏写 unsqueeze 拼图报错（第 03 讲原错）',no:2,step:1,on:['unsqBox'],code:['uq0','uq1'],own:'unsq',
+ cam:()=>PTV.fit(S,[B.uq],PTV.dir(.05,.24,1)),
+ d:'当前复现了第 03 讲里切出单通道红图 (116, 318) 直接拼接 (116, 318, 1) 报 AxisError 的现场！点一下「补上 unsqueeze(-1)」，线框套出第 3 维后三通道立刻严丝合缝拼在一起。',
+ f:()=>[{say:unsqFixed?'<b>已修复：</b>(116, 318, 1) × 3 → (116, 318, 3)':'<b style="color:#FDA4AF">AxisError：</b>2D 数组根本没有 axis=2！'}],
+ fw:'PyTorch 里常用 .unsqueeze(0) 补 batch 维，.unsqueeze(-1) 补尾维。'},
+
+hw5Mask:{t:'第 05 讲思考题：masked_select 抽 [4,3,9,4]',no:3,step:4,on:['pkIn','pkOutM'],code:['pk2'],own:'pk',
+ cam:()=>PTV.fit(S,[B.pk],PTV.dir(.05,.24,1)),
+ d:'第 05 讲思考题要求从 3×3 矩阵里抽出第 0 行第 0 列、第 1 行第 0–1 列、第 2 行第 2 列。把对应的布尔漏板盖上去，4 块薄荷绿格子落入右侧一维结果 [4, 3, 9, 4]。',
+ f:()=>['\\text{结果} = [\\textcolor{#00F2A9}{4,\\ 3,\\ 9,\\ 4}]',{say:'提示：原答疑篇用的 ByteTensor 在新版 PyTorch 已废弃，请用 torch.bool'}],
+ fw:'凡是不规则位置的条件筛选（如筛选置信度 > 0.5 的检测框），都靠布尔掩码。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('imp','import torch, numpy as np');
+  if(L2.is(1)||L2.is('unsqFix')){
+    add('uq0','r = np.zeros((116, 318)); z = np.zeros((116, 318, 1))');
+    add('uq1',unsqFixed?'rgb = np.concatenate((r[:, :, np.newaxis], z, z), axis=2)':'rgb = np.concatenate((r, z, z), axis=2)  # AxisError!',unsqFixed?'# → (116, 318, 3)':'# 报错！r 只有 2 维',1);
+    add('uq1','t = torch.rand(2, 1, 3); t.squeeze(1).shape','# → torch.Size([2, 3])',1);
+    return L;
+  }
+  if(L2.is(3)||L2.is('chunkTrap')){
+    const sp=CHUNK_SPECS[ckMode];
+    add('ck0','[len(c) for c in torch.chunk(torch.arange(10), 3)]','# → [4, 4, 2]（ceil(10/3)=4）',1);
+    add('ck1','[len(c) for c in torch.chunk(torch.arange(17), 4)]','# → [5, 5, 5, 2]',1);
+    add('sp0','[len(c) for c in torch.split(torch.arange(5), [2, 3])]',`# 当前 ${sp.label} → [${sp.lens.join(', ')}]`,1);
+    return L;
+  }
+  if(L2.is(4)||L2.is('hw5Mask')){
+    add('pk0','M = torch.arange(16).view(4, 4)');
+    add('pk0','torch.index_select(M, 0, torch.tensor([1, 3])).shape','# → (2, 4)',1);
+    add('pk1','torch.index_select(M, 1, torch.tensor([0, 3])).shape','# → (4, 2)',1);
+    add('pk2','A = torch.tensor([[4,5,7],[3,9,8],[2,3,4]])');
+    add('pk2','mask = torch.tensor([[1,0,0],[1,1,0],[0,0,1]], dtype=torch.bool)');
+    add('pk2','torch.masked_select(A, mask)','# → tensor([4, 3, 9, 4])',1);
+    return L;
+  }
+  if(L2.is(5)){
+    add('ev0','probs = np.array([0.075,0.15,0.075,0.15,0,0.05,0.05,0.2,0.25])');
+    add('ev0','np.argsort(-probs)[:3]','# Top-3 类别 → [8, 7, 1]',1);
+    add('ev1','mask = np.argmax(scores_256x256x2, axis=2)','# 第03讲思考题：一行出分割掩码');
+    return L;
+  }
+  add('cat0','A, B = torch.ones(3, 3), 2 * torch.ones(3, 3)');
+  add('cat0','torch.cat((A, B), dim=0).shape','# → (6, 3) 维数不变',1);
+  add('cat1','torch.cat((A, B), dim=1).shape','# → (3, 6) 维数不变',1);
+  add('st0','a, b = torch.arange(0, 4), torch.arange(5, 9)');
+  add('st0','torch.stack((a, b), dim=0).shape','# → (2, 4) 新增第0维！',1);
+  add('st1','torch.stack((a, b), dim=1).shape','# → (4, 2) 新增第1维！',1);
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) cat vs stack 区域
+  MV.island(S,{group:'catIn',x:-3.1,y:-.85,z:0,w:3.2,d:2.4});
+  E.wA=NV.wall(S,{id:'catIn',x:-3.8,y:1.2,rows:3,cols:3,cell:.42,scale:2.5,label:'A (3,3)'});E.wA.set(A3);
+  E.wB=NV.wall(S,{id:'catIn',x:-2.1,y:1.2,rows:3,cols:3,cell:.42,scale:2.5,label:'B (3,3)'});E.wB.set(B3);
+  PTV.tube(S,'catIn',[V3(-1.1,1.2,.2),V3(.4,1.5,.25),V3(1.1,1.2,.2)],0x00F2A9,.8,.03);
+
+  E.c0=NV.wall(S,{id:'catOut0',x:2.6,y:1.2,rows:6,cols:3,cell:.36,scale:2.5,label:'cat(dim=0) → (6, 3)',sub:'沿行接长，仍为 2D'});E.c0.set([...A3,...B3]);
+  E.c1=NV.wall(S,{id:'catOut1',x:2.8,y:1.2,rows:3,cols:6,cell:.38,scale:2.5,label:'cat(dim=1) → (3, 6)',sub:'沿列接宽，仍为 2D'});E.c1.set(A3.map((r,i)=>[...r,...B3[i]]));
+  E.s0=NV.wall(S,{id:'stOut0',x:2.6,y:1.2,rows:2,cols:4,cell:.54,scale:9,label:'stack(dim=0) → (2, 4)',sub:'两行摞成 2D'});E.s0.set([A4,B4]);
+  E.s1=NV.wall(S,{id:'stOut1',x:2.6,y:1.2,rows:4,cols:2,cell:.54,scale:9,label:'stack(dim=1) → (4, 2)',sub:'两列并排成 2D'});E.s1.set(A4.map((v,i)=>[v,B4[i]]));
+
+  // 2) unsqueeze 区域
+  MV.island(S,{group:'unsqBox',x:0,y:-.8,z:0,w:6.6,d:2.4});
+  E.uqR=NV.wall(S,{id:'unsqBox',x:-2.1,y:1.15,rows:3,cols:3,cell:.52,scale:2,label:'红通道 R',sub:'(H, W) 2D'});E.uqR.set([[1.6,1.2,1.6],[1.2,1.8,1.2],[1.6,1.2,1.6]]);
+  E.uqCage=PTV.viewCage(S,{group:'unsqBox',x:-2.1,y:1.15,z:.25,w:1.75,h:1.75,d:.95,mode:'frag',wireColor:'#00F2A9',label:'unsqueeze(-1) 套出第3维'});
+  E.uqCage.mesh.userData.nvManual=true;E.uqCage.edges.userData.nvManual=true;
+  E.uqOut=NV.wall(S,{id:'unsqBox',x:2.1,y:1.15,rows:3,cols:3,cell:.52,scale:2,label:'拼出 RGB 图',sub:'(H, W, 3)'});E.uqOut.set([[1.8,1.4,1.8],[1.4,2.0,1.4],[1.8,1.4,1.8]]);
+  E.uqLink=PTV.tube(S,'unsqBox',[V3(-1.0,1.15,.2),V3(.95,1.15,.2)],0x00F2A9,.8,.03);
+
+  // 3) chunk / split 切分条（最多 17 格）
+  E.ckStrip=PTV.memoryStrip(S,{group:'ckBox',n:17,x:0,y:.65,z:0,cell:.42,gap:.05,h:.42,prefix:'',matrix:false});
+  E.ckLb=S.label('',[0,1.95,.2],{group:'ckBox',cls:'ac'});
+
+  // 4) index_select & masked_select 区域
+  E.pkIn=NV.wall(S,{id:'pkIn',x:-2.2,y:1.15,rows:4,cols:4,cell:.52,scale:16,label:'原张量 M (4, 4)',sub:'或第05讲 3×3',rowLabels:true});E.pkIn.set(M44);
+  PTV.tube(S,'pkIn',[V3(-.85,1.15,.2),V3(.85,1.15,.2)],0x00F2A9,.8,.03);
+  E.pkOutR=NV.wall(S,{id:'pkOutR',x:2.2,y:1.15,rows:2,cols:4,cell:.52,scale:16,label:'index_select 行 [1, 3]',sub:'(2, 4)'});E.pkOutR.set([M44[1],M44[3]]);
+  E.pkOutC=NV.wall(S,{id:'pkOutC',x:2.2,y:1.15,rows:4,cols:2,cell:.52,scale:16,label:'index_select 列 [0, 3]',sub:'(4, 2)'});E.pkOutC.set(M44.map(r=>[r[0],r[3]]));
+  E.pkOutM=NV.wall(S,{id:'pkOutM',x:2.2,y:1.15,rows:1,cols:4,cell:.64,scale:10,label:'masked_select → 1D (4,)',sub:'[4, 3, 9, 4]'});E.pkOutM.set([HW5_OUT]);
+
+  // 5) Top-3 概率石柱（第 03 讲 9 类 probs）
+  MV.island(S,{group:'topBox',x:0,y:-.8,z:0,w:7.6,d:2.2});
+  E.topPillars=PROBS.map((p,i)=>{
+    const isTop=TOP3.includes(i);
+    const pl=MV.pillar(S,{group:'topBox',at:[-3.2+i*.8,-.8,0],size:.42,scale:.28,maxH:2.6,kind:isTop?'sign':'mag',value:p});
+    S.label(`#${i}`,[-3.2+i*.8,-1.2,.45],{group:'topBox',cls:isTop?'ok':'sm'});
+    return pl;
+  });
+  S.label('Top-3：#8 (0.25) · #7 (0.20) · #1 (0.15)',[0,2.35,0],{group:'topBox',cls:'ac'});
+
+  B.cs=PTV.b3(-5.0,4.8,-1.1,2.9,-.7,1.2);
+  B.uq=PTV.b3(-3.8,3.8,-1.0,2.7,-.8,1.1);
+  B.ck=PTV.b3(-4.5,4.5,-.2,2.5,-.6,.8);
+  B.pk=PTV.b3(-3.8,4.0,-.8,2.8,-.5,.8);
+  B.top=PTV.b3(-4.2,4.2,-1.3,2.8,-.9,1.1);
+  S.box('all',{x:0,y:.8,w:10.5,h:5.5});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  if(L2.is(2)){
+    ['catOut0','catOut1','stOut0','stOut1'].forEach(g=>S.show(g,g===(csMode==='cat0'?'catOut0':csMode==='cat1'?'catOut1':csMode==='st0'?'stOut0':'stOut1'),-1));
+  }
+  if(L2.is(1)||L2.is('unsqFix')){
+    E.uqCage.mesh.visible=E.uqCage.edges.visible=unsqFixed;
+    E.uqLink.setColor(unsqFixed?0x00F2A9:0xF43F5E);
+    if(E.uqR.title)E.uqR.title.el.innerHTML=unsqFixed?'<b>R[:, :, np.newaxis]</b><span> (116, 318, 1)</span>':'<b style="color:#FDA4AF">红通道 R</b><span> (116, 318) 缺第3维！</span>';
+  }
+  if(L2.is(3)||L2.is('chunkTrap')){
+    const sp=CHUNK_SPECS[ckMode],pal=[0x38BDF8,0x00F2A9,0xF97316,0xA78BFA,0xF43F5E];
+    const cols=[],vals=[];let idx=0;
+    sp.lens.forEach((len,ci)=>{for(let k=0;k<len;k++){cols.push(pal[ci%pal.length]);vals.push(idx++)}});
+    while(cols.length<17){cols.push(0x111A2C);vals.push('·')}
+    E.ckStrip.set(vals,{colors:cols,fmt:v=>String(v)});
+    E.ckLb.el.textContent=`${sp.label}  →  分块长度 (${sp.lens.join(', ')})`;
+  }
+  if(L2.is(4)||L2.is('hw5Mask')){
+    S.show('pkOutR',pkMode==='idx0',-1);S.show('pkOutC',pkMode==='idx1',-1);S.show('pkOutM',pkMode==='mask',-1);
+    if(pkMode==='mask'){
+      const pad=[0,1,2,3].map(r=>[0,1,2,3].map(c=>(r<3&&c<3)?(HW5_M[r][c]?HW5[r][c]:-1):0));
+      E.pkIn.set(pad);
+      if(E.pkIn.title)E.pkIn.title.el.innerHTML='<b>思考题 A (3, 3)</b><span> 亮蓝=True 漏出</span>';
+    }else{
+      E.pkIn.set(M44);
+      if(E.pkIn.title)E.pkIn.title.el.innerHTML='<b>原张量 M (4, 4)</b><span> 0..15</span>';
+    }
+  }
+}
+
+function ui(){
+  const sp=CHUNK_SPECS[ckMode];
+  if(L2.is(1)||L2.is('unsqFix')){
+    $('#rOp').textContent='unsqueeze / newaxis';$('#rIn').textContent='(116, 318)';$('#rOut').textContent=unsqFixed?'(116, 318, 3)':'AxisError!';$('#rDim').textContent=unsqFixed?'2D → 3D':'维度不足';
+  }else if(L2.is(3)||L2.is('chunkTrap')){
+    $('#rOp').textContent=sp.label;$('#rIn').textContent=`(${sp.n},)`;$('#rOut').textContent=`(${sp.lens.join(', ')})`;$('#rDim').textContent=`切成 ${sp.lens.length} 块`;
+  }else if(L2.is(4)||L2.is('hw5Mask')){
+    $('#rOp').textContent=pkMode==='mask'?'masked_select':'index_select';
+    $('#rIn').textContent=pkMode==='mask'?'(3, 3)':'(4, 4)';
+    $('#rOut').textContent=pkMode==='mask'?'(4,) [4,3,9,4]':pkMode==='idx0'?'(2, 4)':'(4, 2)';
+    $('#rDim').textContent=pkMode==='mask'?'压成 1D':'保持 2D';
+  }else if(L2.is(5)){
+    $('#rOp').textContent='argsort(-probs)[:3]';$('#rIn').textContent='(9,)';$('#rOut').textContent='[8, 7, 1]';$('#rDim').textContent='Top-3 索引';
+  }else{
+    const m={cat0:['torch.cat','(3,3)+(3,3)','(6, 3)','不变 (2D)'],cat1:['torch.cat','(3,3)+(3,3)','(3, 6)','不变 (2D)'],st0:['torch.stack','(4,)+(4,)','(2, 4)','1D → 2D (+1)'],st1:['torch.stack','(4,)+(4,)','(4, 2)','1D → 2D (+1)']}[csMode];
+    $('#rOp').textContent=m[0];$('#rIn').textContent=m[1];$('#rOut').textContent=m[2];$('#rDim').textContent=m[3];
+  }
+  $$('[data-cs]').forEach(q=>q.classList.toggle('on',q.dataset.cs===csMode));
+  $$('[data-ck]').forEach(q=>q.classList.toggle('on',q.dataset.ck===ckMode));
+  $$('[data-pk]').forEach(q=>q.classList.toggle('on',q.dataset.pk===pkMode));
+  const err=(L2.is(1)||L2.is('unsqFix'))&&!unsqFixed?'AxisError: axis 2 is out of bounds for array of dimension 2':'';
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML='<b>提示：</b>切换拼接/切分/挑数按钮，上方 3D 张量积木与右侧公式同步变化。';
+}
+
+function inset(k,svg,txt){
+  if(k==='ck'){
+    const sp=CHUNK_SPECS[ckMode];
+    txt.innerHTML=`<b>${sp.label}</b> 每块长度：${sp.lens.join(' + ')} = ${sp.n}`;
+    PTV.chart(svg,{x:[0,sp.lens.length],y:[0,6],l:28,xt:sp.lens.map((_,i)=>[i+.5,`块${i}`]),yt:[0,2,4,6],grid:1,
+      bars:sp.lens.map((v,i)=>({x0:i+.15,x1:i+.85,y:v,c:['#38BDF8','#00F2A9','#F97316','#A78BFA'][i%4]}))});
+  }else{
+    txt.innerHTML='9 类预测概率：绿柱为 <b style="color:#00F2A9">Top-3 [8, 7, 1]</b>';
+    PTV.chart(svg,{x:[0,9],y:[0,.3],l:30,xt:[0,1,2,3,4,5,6,7,8].map(i=>[i+.5,String(i)]),yt:[0,.15,.3],grid:1,
+      bars:PROBS.map((v,i)=>({x0:i+.15,x1:i+.85,y:v,c:TOP3.includes(i)?'#00F2A9':'#38BDF8'}))});
+  }
+}
+
+const OWN={
+  unsq:()=>`<div class="btns"><button type="button" class="pri" data-do="toggleUnsq">${unsqFixed?'撤掉 unsqueeze 看报错':'补上 unsqueeze(-1) 修复'}</button></div>`,
+  cs:()=>`<div class="seg"><span>对比</span>${[['cat0','cat(0)'],['cat1','cat(1)'],['st0','stack(0)'],['st1','stack(1)']].map(([k,s])=>`<button type="button" data-cs="${k}" class="${csMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  ck:()=>`<div class="seg"><span>切法</span>${[['10_3','10/3'],['17_4','17/4'],['3_5','3/5'],['sp_23','[2,3]']].map(([k,s])=>`<button type="button" data-ck="${k}" class="${ckMode===k?'on':''}">${s}</button>`).join('')}</div>`,
+  pk:()=>`<div class="seg"><span>挑法</span>${[['idx0','行[1,3]'],['idx1','列[0,3]'],['mask','思考题掩码']].map(([k,s])=>`<button type="button" data-pk="${k}" class="${pkMode===k?'on':''}">${s}</button>`).join('')}</div>`
+};
+
+const L2=PTV.lesson({
+  n:2,steps:STEPS,exps:EXPS,
+  groups:['catIn','catOut0','catOut1','stOut0','stOut1','unsqBox','ckBox','pkIn','pkOutR','pkOutC','pkOutM','topBox'],
+  base:['catIn','unsqBox','ckBox','pkIn','topBox'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:true,lines:[1,2],hi:['shape','loader','model(x)'],note:{0:'增删维、拼装、切分、掩码',1:'DataLoader 用 stack 拼 batch',2:'UNet 用 cat 拼跳跃连接'}}),
+  enter(s,{exp}){
+    if(exp==='chunkTrap'){ckMode='10_3'}
+    else if(exp==='unsqFix'){unsqFixed=false}
+    else if(exp==='hw5Mask'){pkMode='mask'}
+    else if(L2.is(1)){unsqFixed=true}
+    else if(L2.is(4)){pkMode='mask'}
+  }
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.cs){csMode=t.dataset.cs;L2.refresh(true)}
+  else if(t.dataset.ck){ckMode=t.dataset.ck;L2.refresh(true)}
+  else if(t.dataset.pk){pkMode=t.dataset.pk;L2.refresh(true)}
+  else if(t.dataset.do==='toggleUnsq'){unsqFixed=!unsqFixed;L2.refresh(true)}
+});
+L2.start();
+}
+</script>
+</body>
+</html>

@@ -2,18 +2,18 @@
 window.PT_ROUTE=[
  {h:'第一段：张量地基（底层内存与变形）',c:'#38BDF8',items:[
   {n:0,t:'一块内存',q:'同样 24 个字节，怎么既能当小数又能换形状、沿着轴压扁？',d:'Storage、dtype 字节错位坑、C/F 变形、axis 坍缩、tensor vs Tensor',l:'《PyTorch 实战》第 01、02、04 讲',href:'layer0-memory.html'},
-  {n:1,t:'换壳不搬家',q:'为什么 permute 后调用 view 会报错，改切片还会改花原图？',d:'stride 步长、is_contiguous、view vs reshape、暗雷一（RGB/BGR 与浅拷贝事故）',l:'《PyTorch 实战》第 03、04 讲'},
-  {n:2,t:'张量变形记',q:'多张图怎么叠成一批、通道怎么拆、按条件怎么挑数？',d:'squeeze/unsqueeze、cat vs stack、chunk（向上取整）vs split、masked_select',l:'《PyTorch 实战》第 03、05 讲'}
+  {n:1,t:'换壳不搬家',q:'为什么 permute 后调用 view 会报错，改切片还会改花原图？',d:'stride 步长、is_contiguous、view vs reshape、暗雷一（RGB/BGR 与浅拷贝事故）',l:'《PyTorch 实战》第 03、04 讲',href:'layer1-view.html'},
+  {n:2,t:'张量变形记',q:'多张图怎么叠成一批、通道怎么拆、按条件怎么挑数？',d:'squeeze/unsqueeze、cat vs stack、chunk（向上取整）vs split、masked_select',l:'《PyTorch 实战》第 03、05 讲',href:'layer2-reshape.html'}
  ]},
  {h:'第二段：训练引擎（5 行心跳与算子核心）',c:'#00F2A9',items:[
   {n:3,t:'会记账的张量',q:'一句 loss.backward()，PyTorch 怎么知道每个权重该往哪拧？',d:'Autograd 动态计算图、grad_fn、is_leaf、梯度累加与 zero_grad、detach 与 no_grad',l:'《PyTorch 实战》第 04、12 讲',href:'layer3-autograd.html'},
   {n:4,t:'五步心跳与积木箱',q:'怎么把张量、损失、优化器装成可复用、可存档的 nn.Module？',d:'常驻 5 行心跳、nn.Module 参数树、train/eval、state_dict、Loss/Optimizer 接口',l:'《PyTorch 实战》第 11、13、14 讲、加餐',href:'layer4-module.html'},
-  {n:5,t:'数据流水线',q:'几十万张大小不一的图，怎么不爆内存、还能边喂边做增强？',d:'Dataset、DataLoader、transforms.Compose、暗雷二（Resize 整数坑）、make_grid',l:'《PyTorch 实战》第 06、07、08 讲'},
-  {n:6,t:'卷积算子家族',q:'同一个 Conv2d 改两个参数，怎么省 9 倍算力、扩感受野、还能放大图？',d:'4D 形状与 same 约束、DW+PW 深度可分离、dilation 空洞感受野、ConvTranspose2d',l:'《PyTorch 实战》第 09、10、19 讲'}
+  {n:5,t:'数据流水线',q:'几十万张大小不一的图，怎么不爆内存、还能边喂边做增强？',d:'Dataset、DataLoader、transforms.Compose、暗雷二（Resize 整数坑）、make_grid',l:'《PyTorch 实战》第 06、07、08 讲',href:'layer5-loader.html'},
+  {n:6,t:'卷积算子家族',q:'同一个 Conv2d 改两个参数，怎么省 9 倍算力、扩感受野、还能放大图？',d:'4D 形状与 same 约束、DW+PW 深度可分离、dilation 空洞感受野、ConvTranspose2d',l:'《PyTorch 实战》第 09、10、19 讲',href:'layer6-conv.html'}
  ]},
  {h:'第三段：监控与扩容（排错仪表盘与多卡加速）',c:'#A78BFA',items:[
-  {n:7,t:'训练仪表盘',q:'跑了 500 轮，怎么从曲线和特征图一眼揪出训坏的原因？',d:'TensorBoard 离线日志 vs Visdom 实时推送、四大病症看图诊断',l:'《PyTorch 实战》第 11、15 讲'},
-  {n:8,t:'一块卡不够用',q:'插上 4 张卡，为什么 DataParallel 先撑爆 0 号卡，DDP 怎么破局？',d:'.to(device)、DP 主卡瓶颈 vs DDP 多进程 spawn + DistributedSampler + Ring All-Reduce',l:'《PyTorch 实战》第 16 讲'}
+  {n:7,t:'训练仪表盘',q:'跑了 500 轮，怎么从曲线和特征图一眼揪出训坏的原因？',d:'TensorBoard 离线日志 vs Visdom 实时推送、四大病症看图诊断',l:'《PyTorch 实战》第 11、15 讲',href:'layer7-monitor.html'},
+  {n:8,t:'一块卡不够用',q:'插上 4 张卡，为什么 DataParallel 先撑爆 0 号卡，DDP 怎么破局？',d:'.to(device)、DP 主卡瓶颈 vs DDP 多进程 spawn + DistributedSampler + Ring All-Reduce',l:'《PyTorch 实战》第 16 讲',href:'layer8-ddp.html'}
  ]},
  {h:'第四段：五大实战（视觉与 NLP 端到端落地）',c:'#F97316',items:[
   {n:9,t:'图像分类与微调',q:'只有 10 张海报和猫图，怎么挑骨干、换头微调、按业务验收？',d:'VGG/GoogLeNet/ResNet/EfficientNet 复合缩放、pop _fc 微调、Precision/Recall 与 badcase 日志',l:'《PyTorch 实战》第 08、14、17、18 讲'},

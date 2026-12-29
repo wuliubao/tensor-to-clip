@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyTorch 工程课 第5层 数据流水线（Dataset、DataLoader 与暗雷二）</title>
+<meta name="description" content="几十万张大小不一的图怎么不爆内存、还能边喂边做增强？3D 传送带拆解 Dataset/DataLoader、ToTensor/Normalize、Compose 顺序与暗雷二：Resize(224) 传整数把长海报裁残。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&family=Noto+Sans+SC:wght@400;600;900&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.css">
+<link rel="stylesheet" href="ptviz/ptviz.css">
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>第5层：数据流水线（<code>Dataset</code>、<code>DataLoader</code> 与暗雷二）</h1>
+<p>训练开始的第一步，是把硬盘上几十万张大小不一的图，按需取出、统一尺寸、做数据增强、打包成规整批次 <code>(B, C, H, W)</code>。本页拆解第 06–08 讲数据流水线，并当场拆除 <strong>暗雷二：<code>Resize(224)</code> 传整数裁残长海报</strong>。</p>
+</div></header>
+
+<section class="band main"><div class="in">
+<div class="viz">
+  <div class="stage" id="stage"><div class="load" id="load">正在加载 3D 视图…</div><div class="inset" id="inset" hidden><p id="insetT"></p><svg id="insetSvg" viewBox="0 0 272 126" role="img" aria-label="归一化与海报保留面积对比"></svg></div></div>
+  <div class="bar">
+    <button type="button" id="prev">← 上一步</button>
+    <button type="button" id="play" class="pri">播放讲解</button>
+    <button type="button" id="next">下一步 →</button>
+    <button type="button" id="ov">总览</button>
+    <div class="dots" id="dots"></div>
+  </div>
+  <p class="key"><i style="background:#EA8A34"></i>原始图卡（PIL） · <i style="background:#5FE3FF"></i>线框拱门（transforms 加工） · <i style="background:var(--acc)"></i>保留区域 / 已归一化 · <i style="background:var(--neg)"></i>被裁掉的画面 / 顺序报错</p>
+  <div class="ctrl">
+    <div class="rd">
+      <div><span>batch_size / 批次数</span><output id="rBatch">2 / 共 5 批</output></div>
+      <div><span>Resize 方式</span><output id="rRes">Resize((224,224))</output></div>
+      <div class="big"><span>海报保留面积 / Logo</span><output id="rKeep">100% · 完整</output></div>
+      <div><span>ToTensor 维度</span><output id="rDim">HWC → CHW</output></div>
+    </div>
+    <div>
+      <div class="seg" role="group" aria-label="海报 Resize 模式">
+        <span>海报缩放</span>
+        <button type="button" data-rz="tuple" class="on">Resize((224,224)) 安全</button>
+        <button type="button" data-rz="int">Resize(224)+Crop（暗雷二）</button>
+      </div>
+      <div class="seg" role="group" aria-label="DataLoader 与增强开关">
+        <span>流水线实验</span>
+        <button type="button" id="bNextB" class="pri">吐下一批 Batch</button>
+        <button type="button" id="tShuf" class="on">shuffle=True</button>
+        <button type="button" id="tDark">亮度 −50 对比</button>
+        <button type="button" id="tBadOrd">Normalize 放前面（错）</button>
+        <button type="button" id="bReset">复位</button>
+      </div>
+      <p class="status" id="status"></p>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </div>
+  <div class="code">
+    <div class="ch"><b>代码</b><span>复现第 06–08 讲 MyDataset / DataLoader / transforms.Compose 与第 18 讲海报缩放修补，与 ref/layer5.py 一致</span><button type="button" id="copy">复制</button></div>
+    <div class="five" id="five"></div>
+    <pre id="code" aria-label="PyTorch Dataset 与 Transforms 流水线代码"></pre>
+  </div>
+</div>
+<aside class="panel">
+  <div class="cnt" id="cnt">总览</div>
+  <h2 id="st">全程总览</h2>
+  <p id="sd"></p>
+  <div class="fx" id="sf"></div>
+  <div class="own" id="own" hidden></div>
+  <div id="sb"></div>
+  <p class="fw" id="fw"></p>
+</aside>
+</div></section>
+
+<section class="band flow"><div class="in">
+<div class="cols2">
+<div>
+  <h2>三个小实验</h2>
+  <ol class="tries">
+    <li><span><b>暗雷二：Resize(224) 传整数裁残长海报（第 07、18 讲真坑）</b>一张 420×224 的细长宣传海报，传整数 Resize(224) 只按短边缩放仍是 420×224，接 CenterCrop(224) 上下各砍 98 像素——46.7% 面积没了，顶部 Logo 直接被切掉！</span><button type="button" data-try="posterCut">设好这个场景</button></li>
+    <li><span><b>把 Normalize 放到 ToTensor 前面（第 07 讲类型坑）</b>Normalize 只认浮点 Tensor，不认 PIL.Image；调换 Compose 里两行的顺序立刻报 TypeError。</span><button type="button" data-try="badOrder">设好这个场景</button></li>
+    <li><span><b>数据增强不是越多越好：给数字 6 和 9 上下翻转</b>手写数字 6 经过 RandomVerticalFlip 变成 9，标签却还写着 6，强行污染训练集让准确率腰斩！</span><button type="button" data-try="flip69">设好这个场景</button></li>
+  </ol>
+  <p class="note">批次打乱序列（mulberry32 种子 7）、海报裁切像素区间 [98, 322] 及像素减 50 归一化曲线均与 ref/layer5.py 逐位一致。</p>
+</div>
+<div>
+  <h2>这些零件后面去哪了</h2>
+  <div class="parts">
+    <div><b>ImageFolder</b><span>第9层极客时间海报实战直接按目录 data/train/{logo, others} 一行自动贴标签。</span></div>
+    <div><b>自定义 Dataset</b><span>第10层图像分割需要把原图和标注掩码同步做完全相同的变换，必须手写 CatSegmentationDataset。</span></div>
+    <div><b>DistributedSampler</b><span>第8层多卡 DDP 把 DataLoader 的 shuffle=True 换成 sampler，每卡互不重复读数据。</span></div>
+    <div><b>collate_fn</b><span>第11层处理长短不一的影评文本时，靠自定义 collate_fn 补 &lt;pad&gt; 才能 stack 成批。</span></div>
+  </div>
+</div>
+</div>
+<div class="wrong">
+  <h2>容易想错的地方</h2>
+  <div class="g">
+    <div><b>数据增强不是把硬盘图片复制十份</b>Compose 是在每个 Epoch 读图时现场随机变换：硬盘里仍是原图，每轮送进网络的姿势、裁切都不同，既省空间又防过拟合。</div>
+    <div><b>验证/测试集绝不能开随机增强，但必须做同样的 Normalize</b>推理时关掉随机翻转和随机裁切，却必须保留与训练完全一致的 mean / std（ImageNet 为 [0.485, 0.456, 0.406] / [0.229, 0.224, 0.225]）。</div>
+    <div><b>别对 6 万张 MNIST 直接 list(mnist_dataset)</b>第 06 讲特意提醒：在 Jupyter 里展开全部训练集可能触发 IOPub 速率超限，预览用 train=False（1 万张）或只取一个 batch。</div>
+    <div><b>save_image() 会自动搬回 CPU</b>把 GPU 上的 batch 张量直接传给 torchvision.utils.save_image，它内部会自动 .cpu() 并调用 make_grid 拼图。</div>
+  </div>
+</div>
+<div class="route">
+  <h2>整条路线</h2>
+  <p>从一块连续内存出发，走通 5 行训练心跳、多卡分布式与 CV / NLP 五大实战。</p>
+  <div class="crs" id="route"></div>
+</div>
+</div></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@nnviz--v1.1.0/plugins/nnviz/skills/nnviz-teaching-style/assets/nnviz.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@mvworld--v2.0.0/plugins/mvworld/skills/mvworld-env-style/assets/mvworld/mvworld.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/wuliubao/skills@wireframe--v1.0.0/plugins/wireframe/skills/wireframe-render-style/assets/wireframe/wireframe.js"></script>
+<script src="ptviz/ptviz.js"></script>
+<script src="ptviz/route.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const V3=PTV.V3,fmt=NV.fmt,live=NV.live;
+
+/* ---------- 精确计算（与 ref/layer5.py 逐位一致） ---------- */
+function shufIdx(n,seed=7){
+  const r=NV.rng(seed),a=[...Array(n).keys()];
+  for(let i=n-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
+  return a;
+}
+const SHUF10=shufIdx(10,7);               // [6,5, 8,1, 2,3, 4,7, 9,0]
+const SEQ10=[0,1,2,3,4,5,6,7,8,9];
+const RAW_ORIG=[130,152,168,184,206],RAW_DARK=RAW_ORIG.map(v=>v-50);
+const NORMED=[-1.4572,-0.6136,0.0,0.6136,1.4572];
+
+/* ---------- 状态 ---------- */
+let rzMode='tuple',shuf=true,batchCur=0,darkCmp=false,badOrd=false,flip69=false;
+let S=null;const E={},B={};
+const curBatches=()=>{const a=shuf?SHUF10:SEQ10;return [0,2,4,6,8].map(i=>[a[i],a[i+1]])};
+
+const STEPS=[
+{t:'全程总览',on:['belt','poster','batchWall'],code:['ds','dl','tf'],
+ cam:()=>PTV.fit(S,[B.all],PTV.dir(.04,.28,1)),
+ d:'左边的 Dataset 货架按编号懒加载样本，经中间 transforms 拱门依次缩放、裁切、转 Tensor、归一化，最后由 DataLoader 打包成 (B, C, H, W) 批次送进模型。这就是 5 行心跳里第 ① 行 for x, y in loader: 的完整真相。',
+ f:()=>['\\text{PIL }(H,W,C)\\xrightarrow{\\text{ToTensor}}(C,H,W)\\xrightarrow{\\text{DataLoader}}(B,C,H,W)',{say:'把读图、增强和拼批次收进流水线，内存永远只装当前这一批'}],
+ fw:'第 9 层图像分类与第 10 层 UNet 分割，第一步都是搭这条数据传送带。'},
+
+{t:'Dataset 与 DataLoader：按需取货 + 打乱装盒',on:['belt','batchWall'],code:['ds','dl'],own:'dl',
+ cam:()=>PTV.fit(S,[B.dl],PTV.dir(.04,.26,1)),
+ d:'自定义 Dataset 只需写三个方法：__init__、__len__、__getitem__(i)。DataLoader 不一次性把全库读爆内存，而是先打乱下标（shuffle=True），再每 batch_size 个调一次 __getitem__，用 stack 摞成批次。点「吐下一批 Batch」看 10 条样本如何分成 5 批。',
+ f:()=>{const b=curBatches()[batchCur];return [`\\text{Batch }${batchCur+1}/5:\\ \\text{样本索引 }[${b.join(',\\ ')}]`,{say:`当前序列（shuffle=${shuf}）：<b>${curBatches().map(x=>'['+x.join(',')+']').join(' ')}</b>`}]},
+ fw:'第 8 层上 4 张卡跑 DDP 时，把 shuffle=True 换成 DistributedSampler 即可分片读取。'},
+
+{t:'ToTensor 与 Normalize：为什么全图变暗也能对齐',on:['normBox'],code:['tf','norm'],own:'norm',inset:'norm',
+ cam:()=>PTV.fit(S,[B.norm],PTV.dir(.04,.24,1)),
+ d:'ToTensor() 一次干三件事：PIL → Tensor、像素 [0,255] 除 255 变 [0,1]、维度从 (H,W,C) 翻成 (C,H,W)。再过 Normalize(mean, std) 减去均值除以标准差：把第 07 讲原图全像素减 50 变暗后（均值 0.659 → 0.463），归一化后的张量居然完全重合！',
+ f:()=>['x_{\\text{norm}} = \\dfrac{x - \\mu}{\\sigma}',{say:darkCmp?'<b>减 50 变暗对比：</b>原均值 0.659 vs 暗图 0.463 → 归一化后全为 <b>[−1.46, −0.61, 0, +0.61, +1.46]</b>':'方远实战心法：无脑做 Normalize 后训练，大概率好于不做'}],
+ fw:'加载 ImageNet 预训练权重时，别忘了配它的专属 mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]。'},
+
+{t:'暗雷二：Resize(224) 传整数还是元组？',on:['poster'],code:['rzOk','rzBug'],own:'rz',inset:'poster',
+ cam:()=>PTV.fit(S,[B.poster],PTV.dir(.04,.24,1)),
+ d:'看台上这张 420×224 的细长海报：顶部是核心 Logo，底部是二维码。如果照搬官方 demo 传整数 Resize(224) + CenterCrop(224)，短边本来就是 224，长边 420 纹丝不动，居中一刀切下去上下各砍 98 像素——46.7% 画面没了，Logo 直接切飞！传元组 Resize((224, 224)) 才保留全貌。',
+ f:()=>rzMode==='int'
+   ?['\\text{Resize}(224)\\to(420,224)\\xrightarrow{\\text{CenterCrop}(224)}\\text{保留 }\\textcolor{#F97316}{53.3\\%}',{say:'<b style="color:#FDA4AF">暗雷二触发：</b>顶部 Logo [15..85] 落在裁切框 [98..322] 外面，完全消失！'}]
+   :['\\text{Resize}((224,224))\\to(224,224)\\implies \\text{保留 }\\textcolor{#00F2A9}{100\\%}',{say:'细长海报、竖屏截图务必传 (h, w) 元组，别传单个整数'}],
+ fw:'第 9 层做极客时间海报分类时，方远正是靠改这一行避免把海报特征切丢。'},
+
+{t:'数据增强的边界：Compose 顺序与 6/9 翻转',on:['augBox'],code:['aug0','aug1'],own:'aug',
+ cam:()=>PTV.fit(S,[B.aug],PTV.dir(.04,.24,1)),
+ d:'transforms.Compose 按列表从上到下串联加工。两个常见坑：① Normalize 只能接 Tensor，放 ToTensor 前面立刻报错；② 不是增强越多越好——给手写数字 6 加上 RandomVerticalFlip 上下翻转，画面成了 9 但标签还是 6，越增强越学歪！',
+ f:()=>[{say:badOrd?'<b style="color:#FDA4AF">顺序报错：</b>img should be Tensor Image. Got PIL.Image':flip69?'<b style="color:#FDA4AF">标签语义反转：</b>数字 6 翻成了 9，模型被假标签教坏！':'<b>安全组合：</b>先几何变换（PIL）→ ToTensor() → Normalize（Tensor）'}],
+ fw:'开训练前，务必用下一步的 make_grid 把增强后的 batch 拼图存下来亲眼看一眼！'},
+
+{t:'训练前先验货：make_grid 与 save_image',on:['gridWall'],code:['mg0','mg1'],
+ cam:()=>PTV.fit(S,[B.grid],PTV.dir(.04,.22,1)),
+ d:'写完数据管道，最稳妥的习惯是用 torchvision.utils.make_grid(batch, nrow=8, padding=2) 把 32 张图拼成一张网格墙并 save_image 存下来肉眼验货：有没有切掉主角、有没有变蓝（RGB/BGR）、标签对不对，一眼全看清。',
+ f:()=>['\\text{batch } [32, 1, 28, 28] \\xrightarrow{\\text{make\\_grid(nrow=8)}} 4 \\text{ 行 } \\times 8 \\text{ 列拼图}',{say:'第 08 讲技巧：训练前花 10 秒看一眼 make_grid，能省掉 3 小时排错'}],
+ fw:'数据管道通关！下一层把这批 (B, C, H, W) 图像送进 PyTorch 卷积算子家族。'}
+];
+
+const EXPS={
+posterCut:{t:'暗雷二：Resize(224) 裁残长海报',no:1,step:3,on:['poster'],code:['rzBug','rzOk'],own:'rz',inset:'poster',
+ cam:()=>PTV.fit(S,[B.poster],PTV.dir(.04,.24,1)),
+ d:'已切到 Resize(224) + CenterCrop(224)：红色裁切框只保住了中间 [98..322] 一截，顶部橙色 Logo 带和底部二维码全被灰暗截去，丢失 46.7% 有效画面！点「Resize((224,224))」立刻全貌拉回。',
+ f:()=>[{say:`裁切范围 y ∈ [98, 322] · 面积损失 <b style="color:#FDA4AF">${rzMode==='int'?'46.7%':'0%'}</b> · Logo 存活：<b>${rzMode==='int'?'否':'是'}</b>`}],
+ fw:'第 9 层高效海报分类实战会直接验收这行改动带来的召回率差异。'},
+
+badOrder:{t:'Normalize 放到 ToTensor 前面',no:2,step:4,on:['augBox'],code:['aug0','aug1'],own:'aug',
+ cam:()=>PTV.fit(S,[B.aug],PTV.dir(.04,.24,1)),
+ d:'已故意把 transforms.Normalize 移到 transforms.ToTensor 之前，立即复现 TypeError！记住第 07 讲分类：Resize/Crop/Flip 同时支持 PIL 和 Tensor，而 Normalize 只支持浮点 Tensor。',
+ f:()=>[{say:badOrd?'<b style="color:#FDA4AF">TypeError: img should be Tensor Image. Got PIL.Image</b>':'<b>已修复：</b>ToTensor() 在前，Normalize() 在后'}],
+ fw:'同理，RandomErasing 也必须放在 ToTensor() 之后。'},
+
+flip69:{t:'给数字 6 和 9 做上下翻转',no:3,step:4,on:['augBox'],code:['aug0','aug1'],own:'aug',
+ cam:()=>PTV.fit(S,[B.aug],PTV.dir(.04,.24,1)),
+ d:'开启了 RandomVerticalFlip：手写数字「6」倒过来变成了标准的「9」，但 DataLoader 发给损失函数的标签依然是「6」。数据增强必须保持类别语义不变（比如猫水平翻转还是猫，但数字 6 垂直翻转就成了 9）！',
+ f:()=>[{say:flip69?'<b style="color:#FDA4AF">语义破坏：</b>图像像 9、标签是 6 → 测试准确率从 96% 跌至 ~51%':'<b>语义安全：</b>关闭垂直翻转，数字 6 保持清晰'}],
+ fw:'文字识别 OCR、路牌方向、手写数字任务都严禁随意做水平/垂直翻转。'}
+};
+
+function codeLines(){
+  const L=[],add=(k,c,m,v)=>L.push([c,m,v,k]);
+  add('ds','from torch.utils.data import Dataset, DataLoader');
+  add('ds','from torchvision import transforms, utils');
+  if(L5.is(1)){
+    const b=curBatches()[batchCur];
+    add('dl','class MyDataset(Dataset):  # 必须实现 __len__ 与 __getitem__');
+    add('dl',`loader = DataLoader(ds, batch_size=2, shuffle=${shuf?'True':'False'}, num_workers=0)`);
+    add('dl',`batch_idx = list(loader)[${batchCur}]`,`# 第${batchCur+1}批样本索引 → [${b.join(', ')}]`,1);
+    return L;
+  }
+  if(L5.is(2)){
+    add('tf','tf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.5,), (0.5,))])');
+    add('norm','# 原图均值 0.659 vs 亮度-50均值 0.463 → 标准化后分布完全重合',darkCmp?'# → [-1.46, -0.61, 0.0, 0.61, 1.46]':'',darkCmp?1:0);
+    return L;
+  }
+  if(L5.is(3)||L5.is('posterCut')){
+    add('rzBug','# 暗雷二：传整数只缩短边，420×224 长海报接 CenterCrop 丢 46.7% 面积！');
+    add('rzBug','bad_tf = transforms.Compose([transforms.Resize(224), transforms.CenterCrop(224)])',rzMode==='int'?'# ← Logo 被切掉！':'',rzMode==='int'?1:0);
+    add('rzOk','ok_tf = transforms.Compose([transforms.Resize((224, 224)), transforms.ToTensor()])',rzMode==='tuple'?'# → 100% 保留全貌':'',rzMode==='tuple'?1:0);
+    return L;
+  }
+  if(L5.is(4)||L5.is('badOrder')||L5.is('flip69')){
+    if(badOrd){
+      add('aug0','bad = transforms.Compose([transforms.Normalize((0.5,), (0.5,)), transforms.ToTensor()])','# TypeError: Got PIL.Image!',1);
+    }else{
+      add('aug0','tf = transforms.Compose(['+(flip69?'transforms.RandomVerticalFlip(p=1.0), ':'')+'transforms.ToTensor(), transforms.Normalize((0.5,), (0.5,))])',flip69?'# 警告：6 翻成了 9！':'# 正确顺序',1);
+    }
+    add('aug1','# 验证集绝不开随机翻转，但必须用相同的 Normalize 均值和方差');
+    return L;
+  }
+  if(L5.is(5)){
+    add('mg0','imgs, labels = next(iter(mnist_loader))  # [32, 1, 28, 28]');
+    add('mg1','grid = utils.make_grid(imgs, nrow=8, padding=2)');
+    add('mg1','utils.save_image(grid, "grid.jpg")  # 自动搬回 CPU 并拼图');
+    return L;
+  }
+  add('tf','tf = transforms.Compose([transforms.Resize((224, 224)), transforms.RandomHorizontalFlip(), transforms.ToTensor(), transforms.Normalize([0.485,0.456,0.406], [0.229,0.224,0.225])])');
+  add('dl','loader = DataLoader(dataset, batch_size=32, shuffle=True, num_workers=2)');
+  return L;
+}
+
+/* ---------- 3D 场景 ---------- */
+function build(){
+  MV.theme('dusk');
+  S=NV.stage($('#stage'),{floor:-2.6,maxParticles:700});
+  MV.view(S,'raised',{fov:30});
+
+  // 1) Dataset 传送带 + 10 样本槽 + 输出 Batch 墙
+  E.dsStrip=PTV.memoryStrip(S,{group:'belt',n:10,x:-2.3,y:-.8,z:0,cell:.48,gap:.06,h:.36,prefix:'#',matrix:false});
+  E.dsStrip.set(SEQ10,{scale:10,fmt:v=>String(v)});
+  S.label('Dataset 硬盘样本池（10 张图，按索引懒读取）',[-2.3,-1.4,.75],{group:'belt',cls:'sm'});
+  PTV.tube(S,'belt',[V3(.6,.2,0),V3(1.8,.85,0),V3(2.8,1.15,0)],0x00F2A9,.82,.03);
+  E.bWall=NV.wall(S,{id:'batchWall',x:3.8,y:1.15,rows:2,cols:3,cell:.58,scale:10,label:'Batch (B=2, 3)',sub:'DataLoader 拼装输出'});
+  E.bWall.set([[6,7,8],[5,4,3]]);
+
+  // 2) 细长海报 (420×224) + 裁切线框（暗雷二舞台）
+  MV.island(S,{group:'poster',x:0,y:-.85,z:0,w:4.8,d:2.4});
+  // 海报拆成 5 条色带：顶 Logo(橙)、上文(深蓝)、中图(青)、下文(深蓝)、底二维码(紫)
+  E.pBands=[
+    {y:2.65,h:.52,col:0xF97316,tag:'顶部 Logo [y:15–85]'},
+    {y:2.05,h:.56,col:0x334155,tag:''},
+    {y:1.35,h:.72,col:0x38BDF8,tag:'中间主视觉'},
+    {y:.65,h:.56,col:0x334155,tag:''},
+    {y:.05,h:.52,col:0xA78BFA,tag:'底部二维码 [y:345–405]'}
+  ].map(b=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(1.75,b.h,.18),new THREE.MeshLambertMaterial({color:b.col}));
+    m.position.set(0,b.y,0);S.add('poster',m);
+    if(b.tag)S.label(b.tag,[1.75,b.y,.15],{group:'poster',cls:'sm'});
+    return {mesh:m,origY:b.y,origH:b.h,col:b.col};
+  });
+  E.cropCage=PTV.viewCage(S,{group:'poster',x:0,y:1.35,z:.12,w:1.95,h:1.75,d:.48,mode:'frag',wireColor:'#00F2A9',label:'目标输入窗 (224 × 224)'});
+
+  // 3) Normalize 对比墙
+  E.normOrig=NV.wall(S,{id:'normBox',x:-2.3,y:1.15,rows:1,cols:5,cell:.62,scale:1,label:'原图 [0, 1]（均值 0.66）'});E.normOrig.set([RAW_ORIG.map(v=>v/255)]);
+  E.normDark=NV.wall(S,{id:'normBox',x:2.3,y:1.15,rows:1,cols:5,cell:.62,scale:1.6,label:'Normalize 后（两图完全重合）'});E.normDark.set([NORMED]);
+  PTV.tube(S,'normBox',[V3(-.55,1.15,.2),V3(.55,1.15,.2)],0x00F2A9,.8,.03);
+
+  // 4) 数字 6 翻转 / Compose 顺序展示
+  const SIX=[[0,1,1,1,0],[1,0,0,0,0],[1,1,1,1,0],[1,0,0,0,1],[0,1,1,1,0]];
+  E.sixW=NV.wall(S,{id:'augBox',x:0,y:1.15,rows:5,cols:5,cell:.48,scale:1.2,label:'手写数字样本（标签 = 6）',sub:'试开上下翻转看语义破坏'});
+  E.sixW.set(SIX);E.SIX=SIX;
+
+  // 5) make_grid 4×8 拼图墙
+  E.mgW=NV.wall(S,{id:'gridWall',x:0,y:1.2,rows:4,cols:8,cell:.58,scale:10,label:'make_grid(32 张, nrow=8, padding=2)',sub:'训练前 10 秒肉眼验货'});
+  E.mgW.set([0,1,2,3].map(r=>[0,1,2,3,4,5,6,7].map(c=>((r*8+c)%9)+1)));
+
+  B.all=PTV.b3(-5.2,5.4,-1.3,3.2,-.9,1.2);
+  B.dl=PTV.b3(-5.2,5.3,-1.3,2.5,-.8,1.0);
+  B.poster=PTV.b3(-2.6,3.2,-.5,3.3,-.7,.9);
+  B.norm=PTV.b3(-4.2,4.2,-.3,2.4,-.5,.7);
+  B.aug=PTV.b3(-2.5,2.5,-.4,2.8,-.5,.7);
+  B.grid=PTV.b3(-3.0,3.0,-.4,2.8,-.5,.7);
+  S.box('all',{x:0,y:1.0,w:11.5,h:5.5});
+  MV.stars(S);
+  PTV.ensureWire(S);
+  return S;
+}
+
+function draw(){
+  if(!S)return;
+  // DataLoader 批高亮
+  const b=curBatches()[batchCur];
+  E.dsStrip.set(SEQ10,{scale:10,hi:b,fmt:v=>String(v)});
+  E.bWall.set([[b[0]+1,b[0]+2,b[0]+3],[b[1]+1,b[1]+2,b[1]+3]]);
+  if(E.bWall.title)E.bWall.title.el.innerHTML=`<b>Batch ${batchCur+1}/5 · 样本 [${b.join(', ')}]</b><span>(2, 3)</span>`;
+
+  // 海报缩放对比
+  const isInt=rzMode==='int';
+  E.pBands.forEach((p,idx)=>{
+    if(isInt){
+      p.mesh.position.y=p.origY;p.mesh.scale.y=1;
+      const cut=idx===0||idx===4;
+      p.mesh.material.color.setHex(cut?0x1E293B:p.col);
+    }else{
+      // Resize((224,224))：整张压进中间 1.75 高度框内，5 段全部保留亮色
+      p.mesh.scale.y=.56;
+      p.mesh.position.y=1.35+(p.origY-1.35)*.56;
+      p.mesh.material.color.setHex(p.col);
+    }
+  });
+  E.cropCage.mesh.userData.wireColor=isInt?'#F43F5E':'#00F2A9';
+  if(E.cropCage.lb)E.cropCage.lb.el.textContent=isInt?'CenterCrop(224)：顶部 Logo 与底码已被裁飞！':'Resize((224,224))：100% 完整保留';
+
+  // Normalize 对比
+  E.normOrig.set([(darkCmp?RAW_DARK:RAW_ORIG).map(v=>v/255)]);
+  if(E.normOrig.title)E.normOrig.title.el.innerHTML=darkCmp?'<b>亮度 −50 暗图 [0,1]</b><span> 均值 0.463</span>':'<b>原图 [0,1]</b><span> 均值 0.659</span>';
+
+  // 数字 6 翻转
+  const mat6=flip69?[...E.SIX].reverse():E.SIX;
+  E.sixW.set(mat6.map(r=>r.map(v=>v?(flip69?-1.1:1.1):0)));
+  if(E.sixW.title)E.sixW.title.el.innerHTML=flip69?'<b style="color:#FDA4AF">垂直翻转后像「9」</b><span> 标签却仍是 6！</span>':'<b>手写数字样本（标签 = 6）</b><span> 正常朝向</span>';
+}
+
+function ui(){
+  $('#rBatch').textContent=`2 / 第 ${batchCur+1}/5 批`;
+  $('#rRes').textContent=rzMode==='int'?'Resize(224)+Crop':'Resize((224,224))';
+  $('#rKeep').textContent=rzMode==='int'?'53.3% · Logo 被切！':'100% · 完整';
+  $('#rDim').textContent='HWC → CHW';
+  $$('[data-rz]').forEach(q=>q.classList.toggle('on',q.dataset.rz===rzMode));
+  $('#tShuf').classList.toggle('on',shuf);
+  $('#tDark').classList.toggle('on',darkCmp);
+  $('#tBadOrd').classList.toggle('on',badOrd);
+  const err=badOrd?'TypeError: img should be Tensor Image. Got <class \'PIL.Image.Image\'>（请把 ToTensor() 放到 Normalize() 前面！）':'';
+  $('#errBox').hidden=!err;$('#errBox').textContent=err;
+  $('#status').innerHTML=rzMode==='int'
+    ?'<b style="color:#FDA4AF">暗雷二触发：</b>长海报用 Resize(224) 传整数再裁切，上下各丢 98 像素（46.7% 面积），Logo 直接消失！'
+    :'<b>提示：</b>点击「吐下一批 Batch」或切换海报缩放/归一化，实时观察流水线如何打包数据。';
+}
+
+function inset(k,svg,txt){
+  if(k==='poster'){
+    txt.innerHTML='海报有效面积：<b style="color:#00F2A9">元组 100%</b> vs <b style="color:#F97316">整数+裁切 53.3%</b>';
+    PTV.chart(svg,{x:[0,2],y:[0,110],l:34,xt:[[.5,'Resize((224,224))'],[1.5,'Resize(224)+Crop']],yt:[0,50,100],grid:1,
+      bars:[{x0:.2,x1:.8,y:100,c:'#00F2A9'},{x0:1.2,x1:1.8,y:53.33,c:'#F97316'}]});
+  }else{
+    txt.innerHTML='原图均值 <b>0.66</b> vs 暗图 <b>0.46</b> → Normalize 后重合';
+    PTV.chart(svg,{x:[0,4],y:[-1.8,1.8],l:32,xt:[0,1,2,3,4],yt:[-1.5,0,1.5],grid:1,
+      lines:[
+        {p:RAW_ORIG.map((v,i)=>[i,v/255]),c:'#38BDF8',w:1.5,dash:'4 2'},
+        {p:RAW_DARK.map((v,i)=>[i,v/255]),c:'#F97316',w:1.5,dash:'4 2'},
+        {p:NORMED.map((v,i)=>[i,v]),c:'#00F2A9',w:2.2}
+      ]});
+  }
+}
+
+const OWN={
+  dl:()=>`<div class="btns"><button type="button" class="pri" data-do="nextB">吐下一批 Batch</button><button type="button" data-do="shuf">shuffle=${shuf?'True':'False'}</button></div>`,
+  norm:()=>`<div class="btns"><button type="button" class="pri" data-do="dark">${darkCmp?'切回原图亮度':'把全图像素 −50 变暗'}</button></div>`,
+  rz:()=>`<div class="seg"><span>缩放</span><button type="button" data-rz="tuple" class="${rzMode==='tuple'?'on':''}">Resize((224,224))</button><button type="button" data-rz="int" class="${rzMode==='int'?'on':''}">Resize(224) 坑</button></div>`,
+  aug:()=>`<div class="btns"><button type="button" class="pri" data-do="flip">${flip69?'关掉上下翻转':'开启 6/9 上下翻转'}</button><button type="button" data-do="ord">${badOrd?'修好 Compose 顺序':'Normalize 放前面看报错'}</button></div>`
+};
+
+const L5=PTV.lesson({
+  n:5,steps:STEPS,exps:EXPS,
+  groups:['belt','poster','batchWall','normBox','augBox','gridWall'],
+  base:['belt','poster','normBox','augBox','gridWall'],
+  build,draw,ui,code:codeLines,inset,own:OWN,
+  five:()=>({mem:false,lines:[1],hi:['loader'],note:{1:'本层主角：Dataset + transforms.Compose + DataLoader'}}),
+  enter(s,{exp}){
+    badOrd=false;flip69=false;
+    if(exp==='posterCut'){rzMode='int'}
+    else if(exp==='badOrder'){badOrd=true}
+    else if(exp==='flip69'){flip69=true}
+    else if(L5.is(3)){rzMode='int'}
+    else if(L5.is(2)){darkCmp=true}
+    else{rzMode='tuple'}
+  }
+});
+
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.rz){rzMode=t.dataset.rz;L5.refresh(true)}
+  else if(t.id==='bNextB'||t.dataset.do==='nextB'){batchCur=(batchCur+1)%5;L5.refresh(true)}
+  else if(t.id==='tShuf'||t.dataset.do==='shuf'){shuf=!shuf;batchCur=0;L5.refresh(true)}
+  else if(t.id==='tDark'||t.dataset.do==='dark'){darkCmp=!darkCmp;L5.refresh(true)}
+  else if(t.id==='tBadOrd'||t.dataset.do==='ord'){badOrd=!badOrd;L5.refresh(true)}
+  else if(t.dataset.do==='flip'){flip69=!flip69;L5.refresh(true)}
+});
+L5.start();
+}
+</script>
+</body>
+</html>

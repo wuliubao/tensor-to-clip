@@ -23,14 +23,20 @@ for x, y in loader:                        # ① 搬数据：原图/句子 → �
 
 完整教学与排课方案见 [docs/plan.md](docs/plan.md)。
 
-## 已完成页面（阶段一样板）
+## 已完成页面（阶段一 + 阶段二：第 0–8 层全贯通）
 
 | 层 | 页面 | 这一层加了什么 | 对应原专栏 |
 | --- | --- | --- | --- |
-| 首页 | [index.html](index.html) | 课程总纲、5 行心跳、6 套画风分工、4 颗静默暗雷预告与完整路线图 | 全课 |
-| 第 0 层 | [layer0-memory.html](layer0-memory.html) | 一块内存：`Storage`、`dtype` 字节错位坑、`C`/`F` 变形、`axis` 沿轴坍缩、`torch.tensor` vs `Tensor` | 01、02、04 讲 |
-| 第 3 层 | [layer3-autograd.html](layer3-autograd.html) | 会记账的张量：Autograd 动态计算图、`requires_grad`、`grad_fn`、`is_leaf`、梯度累加与 `zero_grad()`、毁图/`retain_graph`、`detach()` 与 `no_grad()` | 04、12 讲 |
-| 第 4 层 | [layer4-module.html](layer4-module.html) | 五步心跳与积木箱：常驻 5 行心跳、`nn.Module` 参数树（`super().__init__` / Python list 坑）、`LinearModel` 30 点真实训练、`CrossEntropyLoss` 接口、`train()`/`eval()`、`state_dict` 存档 | 11、13、14 讲、加餐 |
+| 首页 | [index.html](https://wuliubao.github.io/bytes-to-model/) | 课程总纲、5 行心跳、6 套画风分工、4 颗静默暗雷预告与完整路线图 | 全课 |
+| 第 0 层 | [layer0-memory.html](https://wuliubao.github.io/bytes-to-model/layer0-memory.html) | 一块内存：`Storage`、`dtype` 字节错位坑、`C`/`F` 变形、`axis` 沿轴坍缩、`torch.tensor` vs `Tensor` | 01、02、04 讲 |
+| 第 1 层 | [layer1-view.html](https://wuliubao.github.io/bytes-to-model/layer1-view.html) | 换壳不搬家：`stride`、连续性与 `view`/`reshape`、浅拷贝人像事故、**暗雷一（RGB vs BGR 98.5%→2.0%）** | 03、04 讲 |
+| 第 2 层 | [layer2-reshape.html](https://wuliubao.github.io/bytes-to-model/layer2-reshape.html) | 张量变形记：`unsqueeze`/`squeeze`、`cat` vs `stack`、`chunk` 向上取整 vs `split`、`masked_select`、`argsort` | 03、05 讲 |
+| 第 3 层 | [layer3-autograd.html](https://wuliubao.github.io/bytes-to-model/layer3-autograd.html) | 会记账的张量：Autograd 动态计算图、`requires_grad`、`grad_fn`、`zero_grad()`、`retain_graph`、`detach()` 与 `no_grad()` | 04、12 讲 |
+| 第 4 层 | [layer4-module.html](https://wuliubao.github.io/bytes-to-model/layer4-module.html) | 五步心跳与积木箱：常驻 5 行心跳、`nn.Module` 参数树、第 14 讲 `LinearModel`、`CrossEntropyLoss`、`train/eval`、`state_dict` | 11、13、14 讲、加餐 |
+| 第 5 层 | [layer5-loader.html](https://wuliubao.github.io/bytes-to-model/layer5-loader.html) | 数据流水线：`Dataset`/`DataLoader`、`ToTensor`/`Normalize`、**暗雷二（长海报 `Resize(224)` 裁切坑）**、`make_grid` | 06、07、08 讲 |
+| 第 6 层 | [layer6-conv.html](https://wuliubao.github.io/bytes-to-model/layer6-conv.html) | 卷积算子家族：4D 形状与 `same` 约束、DW+PW 深度可分离省 8.4× 算力、空洞卷积感受野、`ConvTranspose2d` | 09、10、19 讲 |
+| 第 7 层 | [layer7-monitor.html](https://wuliubao.github.io/bytes-to-model/layer7-monitor.html) | 训练仪表盘：TensorBoard 离线平滑 vs Visdom 500 轮后期压扁、4 大训练病症盲测、`add_image` CHW/HWC 错位 | 11、15 讲 |
+| 第 8 层 | [layer8-ddp.html](https://wuliubao.github.io/bytes-to-model/layer8-ddp.html) | 一块卡不够用：`.to(device)`、DP 0 号卡 OOM 瓶颈 vs DDP 四进程 `DistributedSampler` + Ring All-Reduce、`NCCL/gloo/MPI` | 16 讲 |
 
 ## 6 套画风与组件库
 
@@ -72,6 +78,13 @@ python -m http.server 8000
 
 ```bash
 python ref/layer0.py   # 第0层：C/F 变形、float64→int32 字节错位、4×3 轴聚合、3D max、tensor vs Tensor
-python ref/layer3.py   # 第3层：微型 Autograd 引擎、前向/反向数值、忘 zero_grad 5 步发散、detach、动态分支与显存
-python ref/layer4.py   # 第4层：第14讲 LinearModel 30 点数据集、BGD/SGD/MBGD 收敛轨迹、CE 双重 softmax、train/eval
+python ref/layer1.py   # 第1层：stride 连续性、contiguous 4×4、浅拷贝污染、8×8 小猫 RGB/BGR 置信度
+python ref/layer2.py   # 第2层：cat/stack、chunk 向上取整、split、index/masked_select、Top-3 argsort
+python ref/layer3.py   # 第3层：微型 Autograd 引擎、前向/反向数值、忘 zero_grad 8 步反弹、detach 与显存
+python ref/layer4.py   # 第4层：第14讲 LinearModel 30 点数据集、BGD/MBGD 收敛轨迹、CE 双重 softmax
+python ref/layer5.py   # 第5层：DataLoader 洗牌序列、420×224 长海报裁切面积、-50 变暗归一化对齐
+python ref/layer6.py   # 第6层：第09讲 4×4 same、第10讲 DW+PW 乘加比、空洞感受野、第19讲转置卷积
+python ref/layer7.py   # 第7层：第15讲 500 轮曲线与 Visdom 压扁占比、4 大病症 Train/Val 曲线
+python ref/layer8.py   # 第8层：单卡 / DP / DDP 4 卡显存与 OOM 阈值、星型 vs Ring All-Reduce 通信量
+node tools/verify_parity.mjs   # 全量 JS 语法检查 + 9 层 Python↔JS 逐项对数校验
 ```
